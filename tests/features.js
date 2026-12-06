@@ -2704,3 +2704,72 @@ T('Flows card "Volatility" puts the fund in Volatility and loads prices (stubbed
     b.click(); eq(d2.getElementById('volFund').value, 'AAA'); eq(ran, 1); ok(!d2.getElementById('tab-vol').hidden);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 173: Fund Browser summary says how many funds the cost figures cover ----
+T('Fund Browser summary notes cost coverage when some funds have no cost (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ total: 3, funds: [{ ticker: 'A1', expense_ratio: 0.5 }, { ticker: 'A2', expense_ratio: null }, { ticker: 'A3' }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'TestIssuer'; d2.getElementById('fbRun').click();
+    const n = await until(() => d2.querySelector('#fbOut .fbCostN'), 20000); eq(n.textContent, '(cost known for 1 of 3)');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 175: Correlation Return & risk names open the fund in Volatility ----
+T('Correlation Return & risk: clicking a fund name (or Enter on it) opens it in Volatility (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-corr'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow; stubBatch(w2, { AAA: { weekly: weekly(1, 0.02), weeks_end: '2026-11-27' }, BBB: { weekly: weekly(2, 0.04), weeks_end: '2026-11-27' } });
+    const d2 = f.contentDocument; d2.getElementById('corrTickers').value = 'AAA, BBB'; d2.getElementById('corrRun').click();
+    const n = await until(() => d2.querySelector('#corrOut .corrToVol[data-t="BBB"]'), 20000); let ran = 0; d2.getElementById('volRepo').onclick = () => { ran++; };
+    n.click(); eq(d2.getElementById('volFund').value, 'BBB'); eq(ran, 1); ok(!d2.getElementById('tab-vol').hidden);
+    d2.querySelector('#corrOut .corrToVol[data-t="AAA"]').dispatchEvent(new w2.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); eq(d2.getElementById('volFund').value, 'AAA'); eq(ran, 2);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 176: Sectors looks up holdings past the top 60 until 95% of the weight is covered (cap 150) ----
+T('Sectors classifies 95 of 100 equal holdings (was 60) and caps a 300-holding fund at 150 (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: Array.from({ length: 100 }, (_, i) => ['H' + i, 1]) }, BBB: { holdings: Array.from({ length: 300 }, (_, i) => ['K' + i, 1 / 3]) } });
+    const d2 = f.contentDocument; d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    await until(() => /holdings classified/.test(d2.getElementById('secOut').textContent), 30000);
+    ok(/AAA: 95 of 100 holdings classified \(95% of assets\) · BBB: 150 of 300 \(50%\)/.test(d2.getElementById('secOut').textContent), d2.getElementById('secOut').textContent.match(/AAA: [^·]*·[^)]*\)/));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 177: Sector similarity is measured against the listed total, so the same mix reads 100% (SPY vs SPY read 99.8%) ----
+T('Sector similarity: same 90%-listed mix reads 100.0% with the raw figure shown; 90% vs 100% listed stays 90.0% (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const h = (n, w) => Array.from({ length: n }, (_, i) => ['H' + i, w]);
+    stubBatch(f.contentWindow, { AAA: { holdings: h(10, 9) }, BBB: { holdings: h(10, 9) }, CCC: { holdings: h(10, 10) } });
+    const d2 = f.contentDocument, o = d2.getElementById('secOut'), sim = () => o.querySelector('.overlap-big').textContent;
+    d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    await until(() => /holdings classified/.test(o.textContent), 30000);
+    eq(sim(), '100.0%');
+    ok(/90\.0% of the 90\.0% listed/.test(o.querySelector('.secScaled').textContent), o.querySelector('.secScaled').textContent);
+    d2.getElementById('secB').value = 'CCC'; d2.getElementById('secRun').click();
+    await until(() => /CCC: /.test(o.textContent) && /classified/.test(o.textContent), 30000);
+    eq(sim(), '90.0%'); ok(!o.querySelector('.secScaled'), 'no scaled note when one fund lists 100%');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 178: Holdings Change says when the latest archived step is over a month old (QQQ ends 2026-06-30) ----
+T('Holdings Change flags a latest step over a month old with its age in days; a step ending today is not flagged (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-change'; document.body.appendChild(f);
+  try {
+    const today = new Date().toISOString().slice(0, 10), y = new Date(Date.parse(today) - 20 * 864e5).toISOString().slice(0, 10);
+    await until(() => f.contentWindow.ETF);
+    stubHist(f.contentWindow, { AAA: HIST_AAA, BBB: { file_dates: [y, today], changes: [{ previous: y, date: today, entered: [], exited: [], moved: [['K1', 10, 11]], names_turnover_pp: 0, weights_moved_pp: 1, traded_pp: 1 }] } });
+    const d2 = f.contentDocument; d2.getElementById('chgTickers').value = 'AAA, BBB'; d2.getElementById('chgRun').click();
+    const b = await until(() => d2.querySelector('#chgCard_AAA .chgOld'), 20000); await until(() => d2.querySelector('#chgCard_BBB header'), 20000);
+    eq(b.textContent, 'latest file is ' + Math.round((Date.parse(today) - Date.parse('2026-03-02')) / 864e5) + ' days old');
+    ok(!d2.querySelector('#chgCard_BBB .chgOld'), 'a step ending today is not flagged');
+  } finally { f.remove(); }
+});
