@@ -2773,3 +2773,71 @@ T('Holdings Change flags a latest step over a month old with its age in days; a 
     ok(!d2.querySelector('#chgCard_BBB .chgOld'), 'a step ending today is not flagged');
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 179: Overlap by sector says when no shared holding has a stock sector (found live: AGG vs BND, all "Unclassified") ----
+T('Overlap by sector notes that nothing is classified for unknown names, and not when one shared name has a sector (stubbed)', async () => {
+  for (const known of [false, true]) {
+    const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+    try {
+      await until(() => f.contentWindow.ETF); const w2 = f.contentWindow;
+      stubBatch(w2, { AAA: { holdings: [['X1', 50], ['X2', 50]] }, BBB: { holdings: [['X1', 40], ['X2', 60]] } });
+      if (known) { const inner = w2.fetch; w2.fetch = async (url, o) => /\/sec\/x1\.json/.test(String(url)) ? new Response(JSON.stringify({ sector: 'Financials' }), { status: 200 }) : inner(url, o); }
+      const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+      await until(() => d2.querySelectorAll('#ovOut .sector-row').length >= 1, 30000);
+      eq(!!d2.querySelector('#ovOut .ovNoSec'), !known);
+    } finally { f.remove(); }
+  }
+});
+
+// ---- dec6 exp 180: equal fees read "both charge X%" instead of "charges 0.03% vs 0.03%, but only…" (found live: AGG vs BND) ----
+T('Overlap cost of the difference with equal fees says both charge the same (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 25], ['X2', 25], ['X3', 25], ['X4', 25]], expense_ratio: 0.03 }, BBB: { holdings: [['X1', 50], ['X5', 50]], expense_ratio: 0.03 } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    const p = await until(() => d2.querySelector('#ovOut .ovFee'), 20000);
+    ok(p.classList.contains('ovFeeSame') && /both charge 0\.03% a year, so the 75% of holdings that differs/.test(p.textContent) && !/ vs /.test(p.textContent), p.textContent);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 181: Flows gives funds with the same problem one message (found live: AGG, BND repeated the same paragraph) ----
+T('Flows: two funds without a series share one message naming both; a single missing fund keeps its own (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2027, 11, 1 + i)).toISOString().slice(0, 10));
+    flowFetch(f.contentWindow, { AAA: days.map(dd => [dd, 1e6, 0, 0.1]) });
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = 'AAA, VVV, WWW'; d2.getElementById('flowRun').click();
+    await until(() => d2.querySelector('#flowOut .card'), 20000);
+    const errs = [...d2.querySelectorAll('#flowOut p.err')];
+    eq(errs.length, 1); ok(errs[0].classList.contains('flowErrMany') && /^VVV, WWW: no flow series for VVV, WWW — /.test(errs[0].textContent), errs[0].textContent);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 182: the Sectors "stocks make up only X%" warning switches to % of stock holdings in one click (SOXL 69% stocks) ----
+T('Sectors low-stock warning button switches the basis to % of stock holdings and the warning goes (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 30], ['X2', 30]] }, BBB: { holdings: [['X1', 50], ['X2', 50]] } });
+    const d2 = f.contentDocument, o = d2.getElementById('secOut'); d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    const b = await until(() => o.querySelector('.secToNorm'), 30000); eq(d2.getElementById('secBasis').value, 'nav');
+    b.click();
+    await until(() => d2.getElementById('secBasis') && d2.getElementById('secBasis').value === 'norm', 5000);
+    ok(!o.querySelector('.secToNorm'), 'warning gone'); eq(o.querySelector('.overlap-big').textContent, '100.0%');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 183: Correlation explains a repeated ticker ("spy, SPY" just said "Enter 2–10 tickers.") ----
+T('Correlation with one ticker typed twice says it counts once; a lone ticker gets no duplicate note', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-corr'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const d2 = f.contentDocument, o = d2.getElementById('corrOut');
+    d2.getElementById('corrTickers').value = 'spy, SPY'; d2.getElementById('corrRun').click();
+    const n = await until(() => o.querySelector('.corrDup'), 5000); ok(/^SPY was entered 2 times \(case does not matter\)/.test(n.textContent), n.textContent);
+    d2.getElementById('corrTickers').value = 'SPY'; d2.getElementById('corrRun').click();
+    await until(() => /Enter 2–10 tickers/.test(o.textContent) && !o.querySelector('.corrDup'), 5000);
+  } finally { f.remove(); }
+});
