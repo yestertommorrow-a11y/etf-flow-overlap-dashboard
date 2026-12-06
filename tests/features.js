@@ -2841,3 +2841,69 @@ T('Correlation with one ticker typed twice says it counts once; a lone ticker ge
     await until(() => /Enter 2–10 tickers/.test(o.textContent) && !o.querySelector('.corrDup'), 5000);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 184: Fund Browser disables Top 10 for a fund listing 0 holdings (found live: SOXS said only "No holdings found") ----
+T('Fund Browser Top 10 is disabled with a reason for a 0-holding fund, enabled for others and when the count is unknown (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-funds'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ total: 3, funds: [{ ticker: 'INV', name: 'Bear 3X', positions: 0 }, { ticker: 'AAA', name: 'Alpha', positions: 40 }, { ticker: 'UNK', name: 'Unknown' }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'TestIssuer'; d2.getElementById('fbRun').click();
+    const b = await until(() => d2.querySelector('.fbBtn[data-act="h"][data-t="INV"]'), 20000);
+    ok(b.disabled && b.classList.contains('fbNoTop') && /lists no holdings/.test(b.title), b.outerHTML);
+    ok(!d2.querySelector('.fbBtn[data-act="h"][data-t="AAA"]').disabled && !d2.querySelector('.fbBtn[data-act="h"][data-t="UNK"]').disabled);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 185: Correlation's daily-file fallback also works when every fund is short (found live: Direxion "Correlate the first 10" left all 10 out) ----
+T('Correlation builds every fund from daily files when none has TickerInside weekly returns, to the last completed Friday (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-corr'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, fr = new Date(); fr.setUTCDate(fr.getUTCDate() - ((fr.getUTCDay() + 2) % 7 || 7)); const end = fr.toISOString().slice(0, 10);
+    stubBatch(w2, { LEVA: { weekly: weekly(3, 0.03, 5) }, LEVB: { weekly: weekly(4, 0.03, 5) } });
+    const csv = k => { const rows = ['Date,Open,High,Low,Close']; let c = 100; for (let t = Date.parse(end) - 1200 * 864e5; t <= Date.parse(end); t += 864e5) { const dd = new Date(t), wd = dd.getUTCDay(); if (wd === 0 || wd === 6) continue; c *= 1 + 0.01 * Math.sin(k * t / 864e5); rows.push(`${dd.toISOString().slice(0, 10)},${c},${c},${c},${c}`); } return rows.join('\n'); };
+    const inner = w2.fetch; w2.fetch = async (url, o) => { const m = /(LEVA|LEVB)-ohlc\.csv/.exec(String(url)); return m ? new Response(csv(m[1] === 'LEVA' ? 1 : 1.7), { status: 200 }) : /-ohlc\.csv/.test(String(url)) ? new Response('', { status: 404 }) : inner(url, o); };
+    const d2 = f.contentDocument, o = d2.getElementById('corrOut'); d2.getElementById('corrTickers').value = 'LEVA, LEVB'; d2.getElementById('corrRun').click();
+    await until(() => /built from the daily price file|Fewer than two/.test(o.textContent), 20000);
+    ok(new RegExp('weekly returns of LEVA, LEVB are built from the daily price file \\(weekly closes to ' + end + '\\)').test(o.textContent), o.textContent.slice(0, 300));
+    ok(!/Fewer than two/.test(o.textContent) && !/left out/.test(o.textContent));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 186: Overlap names the fund without holdings and offers Correlation (found live: SOXL vs SOXS said "one or both") ----
+T('Overlap with a 0-holding fund names it and its button opens Correlation for the pair (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 50], ['X2', 50]] }, INV: { holdings: [] } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'INV'; d2.getElementById('ovRun').click();
+    const m = await until(() => d2.querySelector('#ovOut .ovNoHold'), 20000);
+    ok(/^No holdings listed for INV, so/.test(m.textContent), m.textContent);
+    let ran = 0; d2.getElementById('corrRun').onclick = () => { ran++; };
+    m.querySelector('.ovNoHoldCorr').click();
+    eq(d2.getElementById('corrTickers').value, 'AAA, INV'); eq(ran, 1); ok(!d2.getElementById('tab-corr').hidden);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 187: Sectors with a fund listing no stocks says so, shows no similarity and offers Correlation (found live: SOXL vs SOXS read 0.0%) ----
+T('Sectors with a 0-stock fund names it, shows — for similarity, drops the stock-basis button and opens Correlation (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 30], ['X2', 30]] }, INV: { holdings: [] } });
+    const d2 = f.contentDocument, o = d2.getElementById('secOut'); d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'INV'; d2.getElementById('secRun').click();
+    const m = await until(() => o.querySelector('.secNoStock'), 30000);
+    ok(/INV lists no stock holdings/.test(m.textContent), m.textContent); eq(o.querySelector('.overlap-big').textContent, '—'); ok(!o.querySelector('.secToNorm'));
+    let ran = 0; d2.getElementById('corrRun').onclick = () => { ran++; }; m.querySelector('.secNoStockCorr').click();
+    eq(d2.getElementById('corrTickers').value, 'AAA, INV'); eq(ran, 1);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 188: the data check does not call the 9/11 market closure a gap (found live: SPY flagged 2001-09-10 → 2001-09-17) ----
+T('ohlcQuality: the 9/11 closure is not a gap but a 2002 gap of the same length is', (w, d, E) => {
+  const Q = E.ohlcQuality([{ d: '2001-09-07', c: 100 }, { d: '2001-09-10', c: 99 }, { d: '2001-09-17', c: 94 }, { d: '2001-09-18', c: 93 }]);
+  eq(Q.gaps.length, 0); eq(Q.closed.length, 1); eq(Q.closed[0].days, 7); ok(Q.clean);
+  const R = E.ohlcQuality([{ d: '2002-09-10', c: 99 }, { d: '2002-09-17', c: 94 }]); eq(R.gaps.length, 1); eq(R.closed.length, 0);
+});
