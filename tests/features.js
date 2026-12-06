@@ -2315,3 +2315,78 @@ T('Overlap cost of the difference explains a figure above the fund fee (stubbed 
     ok(/more than BBB's own 0\.50% because the shared 25% is already available for 0\.10% in AAA/.test(w.textContent), w.textContent);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 143: ⇄ Swap A and B on Overlap and Sectors ----
+T('Overlap Swap exchanges A and B and reruns, so the first fund card is now B (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 50], ['X2', 50]] }, BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    await until(() => d2.querySelector('#ovOut .grid2 .card h2'), 20000); eq(d2.querySelector('#ovOut .grid2 .card h2').textContent, 'AAA');
+    d2.getElementById('ovSwap').click(); eq(d2.getElementById('ovA').value, 'BBB'); eq(d2.getElementById('ovB').value, 'AAA');
+    await until(() => (d2.querySelector('#ovOut .grid2 .card h2') || {}).textContent === 'BBB', 20000); ok(true);
+  } finally { f.remove(); }
+});
+T('Sectors Swap with no result on screen only exchanges the boxes', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const d2 = f.contentDocument; d2.getElementById('secOut').innerHTML = ''; d2.getElementById('secA').value = 'QQQ'; d2.getElementById('secB').value = 'SPY';
+    d2.getElementById('secSwap').click(); eq(d2.getElementById('secA').value, 'SPY'); eq(d2.getElementById('secB').value, 'QQQ'); eq(d2.getElementById('secOut').textContent, '');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 144: Enter in an input box runs the tab ----
+T('Enter in Overlap ETF B and in the Correlation box runs the tab; other keys do not', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, d2 = f.contentDocument, hits = [];
+    ['ovRun', 'corrRun'].forEach(id => { d2.getElementById(id).onclick = () => hits.push(id); });
+    const key = (id, k) => d2.getElementById(id).dispatchEvent(new w2.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    key('ovB', 'a'); eq(hits.length, 0);
+    key('ovB', 'Enter'); key('corrTickers', 'Enter'); eq(hits.join(','), 'ovRun,corrRun');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 145: Flows puts a missing fund's message first and no longer blames QQQ for every fund ----
+T('Flows: a fund with no series is reported above the cards, without the QQQ example', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2027, 11, 1 + i)).toISOString().slice(0, 10));
+    flowFetch(f.contentWindow, { AAA: days.map(dd => [dd, 1e6, 0, 0.1]) });
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = 'AAA, VVV'; d2.getElementById('flowRun').click();
+    await until(() => d2.querySelector('#flowOut .card'), 20000);
+    const err = [...d2.querySelectorAll('#flowOut p.err')].find(p => /VVV/.test(p.textContent));
+    ok(err && /no flow series for VVV/.test(err.textContent) && !/QQQ/.test(err.textContent), err && err.textContent);
+    ok(err.compareDocumentPosition(d2.querySelector('#flowOut .card')) & 4, 'message comes before the first card');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 146: Overlap opens Volatility with A as the fund and B as the benchmark ----
+T('Overlap "Volatility, A vs B" fills the Volatility boxes, opens the tab and loads prices (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 50], ['X2', 50]] }, BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    const b = await until(() => d2.getElementById('ovToVol'), 20000); let ran = 0; d2.getElementById('volRepo').onclick = () => { ran++; };
+    b.click(); eq(d2.getElementById('volFund').value, 'AAA'); eq(d2.getElementById('volBench').value, 'BBB'); eq(ran, 1);
+    ok(!d2.getElementById('tab-vol').hidden);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 147: Sectors opens Volatility with A as the fund and B as the benchmark ----
+T('Sectors "Volatility, A vs B" fills the Volatility boxes, opens the tab and loads prices (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 50], ['X2', 50]] }, BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    const b = await until(() => d2.getElementById('secToVol'), 20000); let ran = 0; d2.getElementById('volRepo').onclick = () => { ran++; };
+    b.click(); eq(d2.getElementById('volFund').value, 'AAA'); eq(d2.getElementById('volBench').value, 'BBB'); eq(ran, 1);
+    ok(!d2.getElementById('tab-vol').hidden);
+  } finally { f.remove(); }
+});
