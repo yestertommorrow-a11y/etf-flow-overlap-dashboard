@@ -2390,3 +2390,73 @@ T('Sectors "Volatility, A vs B" fills the Volatility boxes, opens the tab and lo
     ok(!d2.getElementById('tab-vol').hidden);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 148: "move alike" needs a correlation of at least 0.5 (found live: SPY/GLD at 0.23) ----
+T('alikeButDifferent: a weak correlation with no shared holdings is not called alike; 0.5 or more still is', (w, d, E) => {
+  eq(E.alikeButDifferent(['SPY', 'GLD'], [[1, 0.23], [0.23, 1]], [[100, 0], [0, 100]]), null);
+  const X = E.alikeButDifferent(['SPY', 'QQQ'], [[1, 0.5], [0.5, 1]], [[100, 0], [0, 100]]); eq(X.a + X.b, 'SPYQQQ');
+});
+
+// ---- dec6 exp 149: Correlation builds weekly returns from a daily price file when TickerInside has too few (SOXL) ----
+T('weeklyFromDaily: last close per week end, hand-checked; a week with no session is NaN; bad end gives null', (w, d, E) => {
+  const r = E.weeklyFromDaily([{ d: '2027-01-01', c: 100 }, { d: '2027-01-08', c: 110 }, { d: '2027-01-14', c: 121 }], '2027-01-15', 2);
+  near(r[0], 0.1, 1e-12); near(r[1], 0.1, 1e-12);
+  const g = E.weeklyFromDaily([{ d: '2027-01-01', c: 100 }, { d: '2027-01-14', c: 121 }], '2027-01-15', 2); ok(Number.isNaN(g[0])); near(g[1], 0.21, 1e-12);
+  eq(E.weeklyFromDaily([{ d: '2027-01-01', c: 100 }], 'soon', 2), null);
+});
+T('Correlation includes a fund with few weekly returns via its daily price file and says so (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-corr'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow;
+    stubBatch(w2, { AAA: { weekly: weekly(1, 0.02), weeks_end: '2026-11-27' }, BBB: { weekly: weekly(2, 0.04), weeks_end: '2026-11-27' }, LEV: { weekly: weekly(3, 0.03, 5), weeks_end: '2026-11-27' } });
+    const rows = ['Date,Open,High,Low,Close']; let c = 100;
+    for (let t = Date.parse('2023-10-02'); t <= Date.parse('2026-11-27'); t += 864e5) { const dd = new Date(t), wd = dd.getUTCDay(); if (wd === 0 || wd === 6) continue; c *= 1 + 0.01 * Math.sin(t / 864e5); rows.push(`${dd.toISOString().slice(0, 10)},${c},${c},${c},${c}`); }
+    const inner = w2.fetch; w2.fetch = async (url, o) => /LEV-ohlc\.csv/.test(String(url)) ? new Response(rows.join('\n'), { status: 200 }) : /-ohlc\.csv/.test(String(url)) ? new Response('', { status: 404 }) : inner(url, o);
+    const d2 = f.contentDocument; d2.getElementById('corrTickers').value = 'AAA, LEV, BBB'; d2.getElementById('corrRun').click();
+    await until(() => /built from the daily price file/.test(d2.getElementById('corrOut').textContent), 20000);
+    ok(/weekly returns of LEV are built from the daily price file \(weekly closes to 2026-11-27\)/.test(d2.getElementById('corrOut').textContent));
+    ok(!/LEV left out/.test(d2.getElementById('corrOut').textContent));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 150: Overlap Returns & risk uses a daily price file for a fund with too few weekly returns ----
+T('Overlap compares returns for a fund with no weekly returns via its daily price file and says so (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow;
+    stubBatch(w2, { AAA: { holdings: [['X1', 50], ['X2', 50]], weekly: weekly(1, 0.02), weeks_end: '2026-11-27' }, LEV: { holdings: [['X1', 50], ['X5', 50]] } });
+    const rows = ['Date,Open,High,Low,Close']; let c = 100;
+    for (let t = Date.parse('2023-10-02'); t <= Date.parse('2026-11-27'); t += 864e5) { const dd = new Date(t), wd = dd.getUTCDay(); if (wd === 0 || wd === 6) continue; c *= 1 + 0.01 * Math.sin(t / 864e5); rows.push(`${dd.toISOString().slice(0, 10)},${c},${c},${c},${c}`); }
+    const inner = w2.fetch; w2.fetch = async (url, o) => /LEV-ohlc\.csv/.test(String(url)) ? new Response(rows.join('\n'), { status: 200 }) : /-ohlc\.csv/.test(String(url)) ? new Response('', { status: 404 }) : inner(url, o);
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'LEV'; d2.getElementById('ovRun').click();
+    const n = await until(() => d2.querySelector('#ovOut .ovBuilt'), 20000);
+    ok(/Weekly returns of LEV are built from its daily price file/.test(n.textContent)); ok(!/Return comparison unavailable/.test(d2.getElementById('ovOut').textContent));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 151: Volatility links to Overlap and Correlation for the fund and its benchmark ----
+T('Volatility "Compare holdings" and "Correlation" open those tabs with the fund and benchmark; no benchmark, no links', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-vol?volFund=JPM&volBench=SPY&volWindow=20'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF && f.contentWindow.ETF.volState.bench && f.contentDocument.querySelector('#volOut .volToOv'), 30000);
+    const d2 = f.contentDocument; const hits = []; d2.getElementById('ovRun').onclick = () => hits.push('ov'); d2.getElementById('corrRun').onclick = () => hits.push('corr');
+    d2.querySelector('#volOut .volToOv').click(); eq(d2.getElementById('ovA').value + '/' + d2.getElementById('ovB').value, 'JPM/SPY'); ok(!d2.getElementById('tab-overlap').hidden);
+    d2.querySelector('#volOut .volToCorr').click(); eq(d2.getElementById('corrTickers').value, 'JPM, SPY'); eq(hits.join(','), 'ov,corr');
+    d2.getElementById('volBench').value = ''; d2.getElementById('volRepo').click();
+    await until(() => !f.contentWindow.ETF.volState.bench && d2.querySelector('#volOut .card'), 30000); ok(!d2.querySelector('#volOut .volToOv'));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 152: Overlap explains a fund-facts column of dashes ----
+T('Overlap notes when one fund has no fund facts at all, and only for that fund (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 50], ['X2', 50]], expense_ratio: 0.1 }, NOF: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'NOF'; d2.getElementById('ovRun').click();
+    const n = await until(() => d2.querySelector('#ovOut .ovNoFacts'), 20000);
+    ok(/no fund facts \(cost, assets, returns\) for NOF/.test(n.textContent)); eq(d2.querySelectorAll('#ovOut .ovNoFacts').length, 1);
+  } finally { f.remove(); }
+});
