@@ -2104,11 +2104,40 @@ T('Volatility: pressing Compute with a ticker and no file fetches that ticker\'s
   try {
     await until(() => f.contentWindow.ETF);
     const w2 = f.contentWindow, seen = [], real = w2.fetch.bind(w2);
-    w2.fetch = async (url, o) => { seen.push(String(url)); return /-ohlc\.csv/.test(String(url)) ? new Response('x', { status: 404 }) : real(url, o); };
+    w2.fetch = async (url, o) => { seen.push(String(url)); return /-ohlc\.csv|tickerinside\.com/.test(String(url)) ? new Response('x', { status: 404 }) : real(url, o); };
     const d2 = f.contentDocument; d2.getElementById('volFund').value = 'xlk'; d2.getElementById('volBench').value = ''; d2.getElementById('volRun').click();
     await until(() => seen.some(u => /XLK-ohlc\.csv/.test(u)), 10000); ok(seen.some(u => /XLK-ohlc\.csv/.test(u)), seen.join(','));
     await until(() => /No daily prices|Cannot read/.test(d2.getElementById('volOut').textContent), 10000);
     d2.getElementById('volFund').value = ''; d2.getElementById('volRun').click();
     ok(/Pick a fund OHLC CSV/.test((await until(() => /Pick a fund/.test(d2.getElementById('volOut').textContent) && d2.getElementById('volOut'), 5000)).textContent), 'no ticker keeps the hint');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 131: Volatility works for any ETF with weekly returns (no daily file needed) ----
+T('weeklyAsRows: weekly returns become a close-only series ending on the latest week; short or broken input gives null', (w, d, E) => {
+  const r = Array.from({ length: 60 }, (_, i) => (i % 2 ? -0.01 : 0.01)), R = E.weeklyAsRows(r, '2027-12-03');
+  eq(R.length, 61); eq(R[60].d, '2027-12-03'); eq(R[0].d, '2026-10-09'); eq(R[0].c, 100); near(R[1].c, 101, 1e-9); near(R[2].c, 101 * 0.99, 1e-9);
+  ok(R.every(x => x.o === x.c && x.h === x.c && x.l === x.c), 'open = high = low = close'); eq(R.weekly, true); eq(R.partial, true);
+  eq(E.weeklyAsRows(r.slice(0, 59), '2027-12-03'), null); eq(E.weeklyAsRows(r, 'soon'), null); eq(E.weeklyAsRows(r.map((x, i) => i === 3 ? -1 : x), '2027-12-03'), null);
+});
+T('weeklyAsRows: a gap in the middle keeps only the unbroken run that ends on the latest week', (w, d, E) => {
+  const r = Array.from({ length: 100 }, () => 0.01); r[20] = NaN; const R = E.weeklyAsRows(r, '2027-12-03');
+  eq(R.length, 80); eq(E.weeklyAsRows(r.map((x, i) => i === 99 ? NaN : x), '2027-12-03'), null);
+});
+T('Volatility: a ticker with no daily file falls back to weekly returns, close-based estimators only (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-vol'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => { const u = String(url);
+      if (/-ohlc\.csv/.test(u)) return new Response('<!DOCTYPE html>', { status: 404 });
+      if (/\/fund\/AAA\.json/i.test(u)) return new Response(JSON.stringify({ weekly: weekly(1, 0.02), weeks_end: '2027-11-26' }), { status: 200 });
+      return /tickerinside\.com/.test(u) ? new Response('{}', { status: 404 }) : real(url, o); };
+    const d2 = f.contentDocument; d2.getElementById('volFund').value = 'aaa'; d2.getElementById('volBench').value = ''; d2.getElementById('volRun').click();
+    const n = await until(() => d2.querySelector('#volOut .weeklyNote'), 20000); ok(/Weekly data/.test(n.textContent) && /AAA/.test(n.textContent), n.textContent);
+    eq([...d2.getElementById('volEstimator').options].map(o => o.value).join(','), 'HodgesTompkins,Raw,Skew,Kurtosis');
+    ok(d2.querySelectorAll('#volOut svg').length > 3, 'charts drawn');
+    d2.getElementById('volFund').value = 'ZZZ'; d2.getElementById('volRun').click();
+    const e = await until(() => d2.querySelector('#volOut .err'), 20000); ok(/No daily prices for ZZZ/.test(e.textContent), e.textContent);
   } finally { f.remove(); }
 });

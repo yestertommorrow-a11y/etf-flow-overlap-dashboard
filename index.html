@@ -220,7 +220,7 @@ th[aria-sort="descending"]::after{content:" ▼";font-size:.65rem}
     <button id="volDemo">Load demo snapshot</button>
     <button id="volRepo">Load latest prices</button>
   </div>
-  <p class="msg">TickerInside publishes weekly returns, not daily OHLC — so this tab takes prices directly: a daily <b>Yahoo Finance CSV</b> (Date, Open, High, Low, Close, Adj Close) for the fund and, optionally, a benchmark. <b>Load latest prices</b> fetches the published CSV for whatever you type in <b>Fund ticker</b> (and <b>Benchmark</b>, if set) — currently SOXL, SOXX, JPM and SPY. No file picker; the files refresh daily after the US close, so they are only as fresh as the last refresh. Browsers cannot fetch Yahoo directly (CORS), which is why the CSVs are published here; a ticker without a published CSV gets a clear error instead of a silent failure. The estimators run here in the browser. The <code>tools/vol_snapshot.py</code> helper instead runs the real <a href="https://github.com/jasonstrimpel/volatility-trading" target="_blank" rel="noopener">volatility-trading</a> library and writes a JSON snapshot this tab loads unchanged, so Python numbers and browser numbers sit in the same view.</p>
+  <p class="msg">TickerInside publishes weekly returns, not daily OHLC — so this tab takes prices directly: a daily <b>Yahoo Finance CSV</b> (Date, Open, High, Low, Close, Adj Close) for the fund and, optionally, a benchmark. <b>Load latest prices</b> fetches the published CSV for whatever you type in <b>Fund ticker</b> (and <b>Benchmark</b>, if set) — currently SOXL, SOXX, JPM and SPY. No file picker; the files refresh daily after the US close, so they are only as fresh as the last refresh. Browsers cannot fetch Yahoo directly (CORS), which is why the CSVs are published here; a ticker without a published CSV falls back to its <b>weekly returns</b> (close-based estimators only), and an ETF with neither gets a clear error. The estimators run here in the browser. The <code>tools/vol_snapshot.py</code> helper instead runs the real <a href="https://github.com/jasonstrimpel/volatility-trading" target="_blank" rel="noopener">volatility-trading</a> library and writes a JSON snapshot this tab loads unchanged, so Python numbers and browser numbers sit in the same view.</p>
   <div id="volOut"></div>
 </section>
 
@@ -1954,6 +1954,22 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
   const volFile = id => { const el = $(id); return el && el.files && el.files[0] ? el.files[0] : null; };
 
   // ---------- input: daily OHLC CSV (Yahoo, Stooq, any vendor order) ----------
+  // weekly returns -> a close-only price series (Open = High = Low = Close), one row per week-end, newest last.
+  // Used when a ticker has no published daily file: TickerInside has weekly returns for almost every ETF.
+  function weeklyAsRows(rets, endIso) {
+    if (!Array.isArray(rets) || !/^\d{4}-\d{2}-\d{2}$/.test(String(endIso))) return null;
+    let s = rets.length; while (s > 0 && Number.isFinite(rets[s - 1])) s--;   // keep the unbroken run that ends on the latest week
+    const run = rets.slice(s); if (run.length < 60 || run.some(r => r <= -1)) return null;
+    let c = 100; const rows = [{ d: isoAddDays(endIso, -7 * run.length), o: c, h: c, l: c, c }];
+    run.forEach((r, i) => { c *= 1 + r; rows.push({ d: isoAddDays(endIso, -7 * (run.length - 1 - i)), o: c, h: c, l: c, c }); });
+    rows.partial = true; rows.weekly = true; rows.adjusted = false; rows.inconsistent = 0; return rows;
+  }
+  async function weeklyVolRows(tickers) {
+    const list = [...new Set(tickers.filter(Boolean))], funds = await fetchMany(list), got = [];
+    for (const t of list) { const d = funds.get(t), rows = d && weeklyAsRows(extractReturns(d), String(d.weeks_end || '')); if (!rows) return null; got.push({ ticker: t, rows }); }
+    return got;
+  }
+
   function parseOhlc(text, name) {
     const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
     if (lines.length < 3) throw new Error((name || 'CSV') + ': fewer than 3 non-empty lines');
@@ -2062,10 +2078,10 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
   }
   volEstimatorOptions(false);
 
-  function setVolCsv(rows, label, brows, blabel) {
+  function setVolCsv(rows, label, brows, blabel, tp) {
     volState.fund = { ticker: label || 'FUND', rows, est: {}, source: 'csv' };
     volState.bench = brows ? { ticker: blabel || 'BENCH', rows: brows, est: {}, source: 'csv' } : null;
-    volState.mode = 'csv'; volState.generated = ''; volState.tp = 252;
+    volState.mode = 'csv'; volState.generated = ''; volState.tp = tp || 252;
     // a close-only BENCHMARK has synthetic O/H/L too: range estimators would read it as ~0% volatility
     volEstimatorOptions(rows.partial || !!(brows && brows.partial));
   }
@@ -2120,16 +2136,25 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
       if (!r.ok) throw new Error('No daily prices for ' + ticker + ' (' + file + ' → HTTP ' + r.status + (r.status === 404 ? ': ' + (await r.text()).slice(0, 200) : '') + '). Run via start.bat to fetch any ticker from Yahoo; a plain static host only has ' + VOL_PUBLISHED.join(', ') + '. Or pick a local CSV, or clear the Benchmark box if this is the optional one.');
       return { ticker, rows: parseOhlc(await r.text(), file) };
     };
-    let got;
+    let got, wkly = false;
     // a stale load's failure must not paint its error over a newer load's result
     try { got = await Promise.all(bench && bench !== fund ? [one(fund), one(bench)] : [one(fund)]); }
-    catch (e) { if (seq !== volLoadSeq) return; throw e; }
+    catch (e) {
+      if (seq !== volLoadSeq) return;
+      if (!/^(No daily prices|Cannot read)/.test(String(e.message))) throw e;
+      // no published daily file: fall back to weekly returns (any ETF TickerInside covers), for the fund and the benchmark alike
+      out.innerHTML = '<p class="msg">No daily prices published for ' + esc(fund) + ' — trying weekly returns from TickerInside…</p>';
+      const wk = await weeklyVolRows(bench && bench !== fund ? [fund, bench] : [fund]);
+      if (seq !== volLoadSeq) return;
+      if (!wk) throw e;
+      got = wk; wkly = true;
+    }
     if (seq !== volLoadSeq) return;
     $('volFund').value = got[0].ticker;
     // benchmark == fund: keep what the user typed (no self-comparison is drawn) instead of blanking the box
     if (bench) $('volBench').value = got[1] ? got[1].ticker : bench;
     $('volFundCsv').value = ''; $('volBenchCsv').value = ''; $('volSnap').value = '';
-    setVolCsv(got[0].rows, got[0].ticker, got[1] && got[1].rows, got[1] && got[1].ticker);
+    setVolCsv(got[0].rows, got[0].ticker, got[1] && got[1].rows, got[1] && got[1].ticker, wkly ? 52 : 252);
     renderVol();
   }
 
@@ -2668,7 +2693,8 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
     // stable ids (from the title, minus the ticker and estimator names) so a folded card stays folded across funds
     const cardId = title => 'vol-' + String(title).replace(/<[^>]*>|&[a-z]+;/g, ' ').replace(new RegExp('\\b(' + [t, S.bench ? S.bench.ticker : ''].concat(VOL_ESTIMATORS.map(e => e[1])).filter(Boolean).map(x => x.replace(/[^A-Za-z0-9-]/g, '')).join('|') + ')\\b', 'gi'), ' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const card = (title, meta, body) => `<div class="card" id="${cardId(title)}"><header><h2>${title}</h2><span class="meta">${meta}</span></header><div class="body">${body}</div></div>`;
-    const partial = (S.fund.rows.partial || (S.bench && S.bench.rows.partial)) ? '<p class="msg" style="color:var(--mv)">⚠ ' + (S.fund.rows.partial ? 'This file has' : 'The benchmark file has') + ' no Open/High/Low on some rows, so only close-based estimators are offered. Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need all four prices.</p>' : '';
+    const weeklyNote = S.fund.rows.weekly ? '<p class="weeklyNote msg" style="color:var(--mv)">⚠ <b>Weekly data.</b> No daily price file is published for ' + esc(S.fund.ticker) + ', so this view uses its <b>weekly returns</b> from TickerInside: one point per week, annualised with 52 periods a year, and “sessions”, “daily” and “day” below mean weeks. Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need daily prices: use SOXL, SOXX, JPM or SPY here, or run the dashboard locally with start.bat.</p>' : '';
+    const partial = weeklyNote || ((S.fund.rows.partial || (S.bench && S.bench.rows.partial)) ? '<p class="msg" style="color:var(--mv)">⚠ ' + (S.fund.rows.partial ? 'This file has' : 'The benchmark file has') + ' no Open/High/Low on some rows, so only close-based estimators are offered. Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need all four prices.</p>' : '');
     const badRows = S.fund.rows.inconsistent || 0;
     const inconsistent = badRows ? `<p class="msg" style="color:var(--out)">⚠ ${badRows} of ${S.fund.rows.length} rows in this file have a Close (or Open) outside their High–Low range — usually an adjusted Close sitting on unadjusted High/Low. The prices are used as given, not clamped: range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) will read the range as wider than it really was, and Garman-Klass can turn negative and drop out. A CSV with both Close and Adj Close is scaled for you; if this warning appears, check the file's adjustment before trusting the range estimators.</p>` : '';
 
@@ -2930,7 +2956,7 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
     const b = document.querySelectorAll('.tab')[+e.key - 1]; if (b) { e.preventDefault(); b.click(); b.focus(); }
   });
   // read-only handle for tests/run.html and the console: pure helpers only, no state setters
-  window.ETF = Object.freeze({ upShare, isBondName, issuerAliases, ddEpisode, parseLink, alphaVs, trackingError, captureVs, betaTo, tableTsv, flowLumpy, stepsCsv, mostChanged, fundsByCategory, flowMonths, csvCell, sortKey, computeVol, parseOhlc, parseSnapshot, vMean, vStd, vQuantile, pearson, squarify, monthlyFromDaily, volState, drawdownSeries, returnStats, relativeStats, yearlyFromDaily, drawdownEpisodes, rollingReturn, riskCsv, leverageGap, ohlcQuality, monthlyStats, portfolioMix, rollingBeta, pushRecent, growthOf, cardNav, trailingReturns, fundsCsv, extremeDays, volChart, thinIdx, shareLink, effectiveN, blendHoldings, estimatorTable, ewmaVol, tailStats, toggleFold, toggleHelp, rollingSharpe, corrOrder, monthlyExcess, drawdownRatios, flowZ, sectorTilts, turnoverRate, cumFlowPct, fundsSummary, activeFee, stressCorr, volMemoHits: () => volMemo.hits, rollQuantiles, rollApply, cheaperAlt, fundAssets, fbMoney, corrReturnsCsv, sectorBreadth, stepBars, flowChase, lookupHolding, overlapMatrix, alikeButDifferent, flowCalendar, holdingTrail, activeDiffs, fundsScatter, permaKeys: Object.freeze(Object.fromEntries(Object.entries(PERMA).map(([k, v]) => [k, v.slice()]))) });
+  window.ETF = Object.freeze({ weeklyAsRows, upShare, isBondName, issuerAliases, ddEpisode, parseLink, alphaVs, trackingError, captureVs, betaTo, tableTsv, flowLumpy, stepsCsv, mostChanged, fundsByCategory, flowMonths, csvCell, sortKey, computeVol, parseOhlc, parseSnapshot, vMean, vStd, vQuantile, pearson, squarify, monthlyFromDaily, volState, drawdownSeries, returnStats, relativeStats, yearlyFromDaily, drawdownEpisodes, rollingReturn, riskCsv, leverageGap, ohlcQuality, monthlyStats, portfolioMix, rollingBeta, pushRecent, growthOf, cardNav, trailingReturns, fundsCsv, extremeDays, volChart, thinIdx, shareLink, effectiveN, blendHoldings, estimatorTable, ewmaVol, tailStats, toggleFold, toggleHelp, rollingSharpe, corrOrder, monthlyExcess, drawdownRatios, flowZ, sectorTilts, turnoverRate, cumFlowPct, fundsSummary, activeFee, stressCorr, volMemoHits: () => volMemo.hits, rollQuantiles, rollApply, cheaperAlt, fundAssets, fbMoney, corrReturnsCsv, sectorBreadth, stepBars, flowChase, lookupHolding, overlapMatrix, alikeButDifferent, flowCalendar, holdingTrail, activeDiffs, fundsScatter, permaKeys: Object.freeze(Object.fromEntries(Object.entries(PERMA).map(([k, v]) => [k, v.slice()]))) });
   // deep link: #tab-vol (or #vol) opens that tab on load
   // '#tab-corr?corrTickers=SPY%2C+QQQ' → { tab: 'corr', q: { corrTickers: 'SPY, QQQ' } }
   function parseLink(h) {
