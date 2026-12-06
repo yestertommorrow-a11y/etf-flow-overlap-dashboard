@@ -13,6 +13,14 @@ Sources behind the data: issuers' own daily holdings files (iShares, SPDR, Globa
 Data licence: <https://creativecommons.org/licenses/by/4.0/>
 API terms: <https://tickerinside.com/api/sections/terms.md>
 
+## Flow gap-fill (SPDR issuer files)
+
+When TickerInside's flow series lags its own issuer files, the Flows tab fills the missing days for SPDR funds from State Street Global Advisors' daily NAV-history files (ssga.com), via `issuer-flows.json` built by `tools/issuer-flows.mjs`. The file holds raw NAV / shares outstanding / net assets for the last 70 sessions; flows are derived in the page. Note: SSGA's files state they may not be reproduced without SSGA's written consent; check their terms before publishing `issuer-flows.json` publicly.
+
+## Flow gap-fill (iShares, saved locally)
+
+`tools/issuer_data.py collect` saves BlackRock iShares' product-screener NAV and net assets once a day to `data/ishares-daily.json` on the user's own PC; shares outstanding = net assets / NAV. The data belongs to BlackRock and is for personal use: `data/` is git-ignored and must not be published. The optional `ishares-collector/` folder does the same in the cloud and is meant for a **private** GitHub repository only; its workflow refuses to save anything if the repository is not private.
+
 ## Volatility prices and methods
 
 The Volatility tab does **not** use TickerInside data. Prices come from daily Yahoo Finance OHLC, either as the published CSVs next to this page (`<TICKER>-ohlc.csv`, e.g. `SOXL-ohlc.csv` / `SOXX-ohlc.csv` / `JPM-ohlc.csv` / `SPY-ohlc.csv`, loaded by the **Load latest prices** button for the tickers typed in the input boxes), a daily OHLC CSV the user picks, or a snapshot produced by `tools/vol_snapshot.py`.

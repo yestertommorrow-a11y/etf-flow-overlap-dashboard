@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ETF dashboard feature tests</title>
+<style>body{font:14px system-ui;margin:16px}#sum{font:bold 18px monospace}.p{color:#0a7d3b}.f{color:#b91c1c}iframe{width:1200px;height:700px;border:1px solid #ccc;margin-top:12px}</style>
+</head><body>
+<!-- FIXED HARNESS (autoresearch): do not edit during experiments. Tests live in features.js. -->
+<div id="sum">running…</div><ol id="log"></ol>
+<iframe id="app" src="../index.html#tab-vol"></iframe>
+<script>
+const tests = [];
+function T(name, fn) { tests.push({ name, fn }); }
+function eq(a, b, msg) { if (a !== b) throw new Error((msg || 'eq') + ': got ' + JSON.stringify(a) + ', want ' + JSON.stringify(b)); }
+function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= (tol == null ? 1e-9 : tol))) throw new Error((msg || 'near') + ': got ' + a + ', want ' + b); }
+function ok(c, msg) { if (!c) throw new Error(msg || 'assertion failed'); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, ms = 15000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const v = fn(); if (v) return v; } catch (e) {} await sleep(100); } throw new Error('timed out waiting'); }
+</script>
+<script src="features.js"></script>
+<script>
+(async () => {
+  const fr = document.getElementById('app');
+  await new Promise(r => fr.addEventListener('load', r, { once: true }));
+  const w = fr.contentWindow, d = fr.contentDocument;
+  let errs = 0; w.addEventListener('error', () => errs++);
+  await until(() => w.ETF);
+  let pass = 0, fail = 0; const log = document.getElementById('log');
+  for (const t of tests) {
+    const li = document.createElement('li');
+    try { await t.fn(w, d, w.ETF); pass++; li.className = 'p'; li.textContent = 'PASS ' + t.name; }
+    catch (e) { fail++; li.className = 'f'; li.textContent = 'FAIL ' + t.name + ' — ' + (e && e.message || e); }
+    log.appendChild(li);
+  }
+  document.getElementById('sum').textContent = 'SCORE ' + pass + ' FAIL ' + fail + ' ERR ' + errs + ' TESTS ' + tests.length;
+})();
+</script>
+</body></html>

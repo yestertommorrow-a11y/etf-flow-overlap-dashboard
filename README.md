@@ -21,8 +21,8 @@ For commands, links, test scripts and refresh/deploy steps, see **[RUNBOOK.md](R
 
 ## Quick start
 
-1. Download `index.html`
-2. Double-click it (any modern browser)
+1. Download the folder and double-click **`start.bat`** (needs free Python 3.9+, nothing to install from pip). It opens the dashboard at http://127.0.0.1:8765/ and fetches Yahoo prices for any ticker and fresh SPDR flow data on demand, and it saves iShares' daily numbers so iShares flows build up from then on. To save them without leaving your PC on, see `ishares-collector/` (a private cloud saver). No accounts or keys. Opening `index.html` directly works too, but then the Volatility loader and the flow gap-fill are off.
+2. Or serve the folder from any static host. Only the published CSVs and `issuer-flows.json` are available then.
 3. Start from the pre-filled examples, or open the **Fund Browser** tab to pick any of the 238 Invesco funds (or iShares, Vanguard, SPDR…)
 
 The **Volatility** tab ships with a one-click demo (`volatility-snapshot-demo.json`: JPM vs SPY, the last three years of Yahoo Finance daily prices, run through the Python library) and a **Load latest prices** button that reads the published daily OHLC CSV matching whatever you type in the Fund / Benchmark boxes (SOXL, SOXX, JPM and SPY ship with the page; SOXL / SOXX are the defaults) — no file picker, no key. To use your own prices, download a daily CSV from finance.yahoo.com and pick it in the tab — or build a snapshot with the Python helper below.
@@ -48,6 +48,8 @@ Server-side screening over the whole covered universe (`/screen?issuer=…`): ev
 Daily net creations/redemptions (in USD) over the last 1–20 closes, derived from share counts in issuers' daily files: gross inflows vs outflows, streaks, cumulative flow, biggest single days, and a market-wide rank across every measured ETF.
 
 **Honest up front:** daily flows exist *only* for the ~470 funds read nightly from issuer files (iShares, SPDR, Global X). Invesco, Vanguard and other SEC-filed funds publish nothing daily — the tab says this before you type, and per-ticker errors carry the explanation rather than a blank result.
+
+**Gap-fill when the publisher's flows lag:** `tools/issuer-flows.mjs` (run daily by the refresh workflow) reads SPDR's public daily NAV-history files and writes `issuer-flows.json`. The tab derives flow = Δ shares outstanding × NAV for days after TickerInside's last flow day, checks the timing against TickerInside's own flows on the days both cover (used only if the median difference is ≤ 15% over ≥ 5 days), and draws those days as lighter dashed bars, named in a banner. Days still missing are hollow amber slots, left out of totals.
 
 ### 🔁 1-vs-1 Overlap — "are these two baskets the same basket?"
 Overlap by weight (`Σ min(wᴀ, wʙ)`), active share (`½ Σ|wᴀ − wʙ|`), names in common (Jaccard), shares of top-5/10 of the overlap, sector breakdown of the shared weight, holdings unique to each side, plus a head-to-head risk/return table (52-week and full-history returns, volatility, beta, correlation). Known failure modes are flagged, not hidden:
@@ -168,7 +170,7 @@ The demo is *not* built from the library's own `tests/JPM.csv`: in that file `Cl
 
 ## FAQ
 
-**"Can it work fully offline?"** Yes — it opens and renders, and live-data tabs show errors until they see the network. The local fetches are the Volatility tab's demo snapshot (`volatility-snapshot-demo.json`) and the published `SOXL-ohlc.csv` / `SOXX-ohlc.csv` / `JPM-ohlc.csv` / `SPY-ohlc.csv`; browsers only allow these over `http://` (GitHub Pages or `python -m http.server`) — on `file://` the tab says so, and the file pickers still work.
+**"Can it work fully offline?"** Yes — it opens and renders, and live-data tabs show errors until they see the network. The local fetches are the Volatility tab's demo snapshot (`volatility-snapshot-demo.json`) and the published `SOXL-ohlc.csv` / `SOXX-ohlc.csv` / `JPM-ohlc.csv` / `SPY-ohlc.csv`; browsers only allow these over `http://` (`start.bat`, GitHub Pages or `python -m http.server`) — on `file://` the tab says so, and the file pickers still work.
 
 **"Why not iShares/SPDR/Invesco's own CSV downloads?"** They block non-browser clients (HTTP 406) and send no CORS headers, so a browser-only page physically cannot read them without a server — which the "one file, no backend" design excludes by design.
 

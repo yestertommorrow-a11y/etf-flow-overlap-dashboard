@@ -6,8 +6,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const src = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
 const demoPath = path.join(root, 'volatility-snapshot-demo.json');
@@ -102,7 +103,7 @@ if (fs.existsSync(path.join(root, 'SOXL-ohlc.csv')) && fs.existsSync(path.join(r
   // an un-published ticker is a clear error, not a blank panel
   document.getElementById('volFund').value = 'ZZZZ';
   await document.getElementById('volRepo').onclick();
-  ok(out.innerHTML.includes('No published ZZZZ') && out.innerHTML.includes('class="err"'), 'unknown ticker shows a helpful error');
+  ok(out.innerHTML.includes('No daily prices for ZZZZ') && out.innerHTML.includes('class="err"'), 'unknown ticker shows a helpful error');
   // JPM vs SPY are published too — the ticker the user asked for
   if (fs.existsSync(path.join(root, 'JPM-ohlc.csv')) && fs.existsSync(path.join(root, 'SPY-ohlc.csv'))) {
     document.getElementById('volFund').value = 'jpm';
