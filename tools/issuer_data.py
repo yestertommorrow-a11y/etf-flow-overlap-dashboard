@@ -337,6 +337,9 @@ def ishares_rows(data_dir):
 # ---------------- Invesco: today's NAV + shares outstanding per fund, kept day by day ----------------
 INVESCO_FUNDS = ['RSP', 'RSPT', 'RSPF', 'RSPH', 'RSPG', 'RSPN', 'RSPC', 'RSPD', 'RSPS', 'RSPM', 'RSPR', 'RSPU',
                  'QQQM', 'SPLV', 'SPHQ', 'RSPE', 'PBW', 'PHO', 'PSI', 'PNQI', 'TAN']   # same list as tools/issuer-flows.mjs
+INVESCO_CUSIP = {'RSP': '46137V357', 'RSPT': '46137V282', 'RSPF': '46137V340', 'RSPH': '46137V332', 'RSPG': '46137V365', 'RSPN': '46137V324', 'RSPC': '46137Y609',
+               'RSPD': '46137V381', 'RSPS': '46137V373', 'RSPM': '46137V316', 'RSPR': '46137V290', 'RSPU': '46137V274', 'QQQM': '46138G649', 'SPLV': '46138E354',
+               'SPHQ': '46137V241', 'RSPE': '46138G516', 'PBW': '46137V134', 'PHO': '46137V142', 'PSI': '46137V647', 'PNQI': '46137V530', 'TAN': '46138G706'}   # fixed for a fund's life; invesco.com hides them from cloud runners
 INVESCO_PAGE = 'https://www.invesco.com/us/financial-products/etfs/product-detail?audienceType=Investor&ticker={}'
 INVESCO_PRICES = ('https://dng-api.invesco.com/cache/v1/accounts/en_US/shareclasses/{}/prices'
                   '?idType=cusip&variationType=priceListing&productType=ETF&productSubType=ETF')
@@ -358,6 +361,7 @@ def collect_invesco(data_dir, funds=INVESCO_FUNDS, log=print, pause=0.7):
         saved = {}
     for t in funds:
         e = saved.setdefault(t, {'cusip': '', 'rows': []})
+        e['cusip'] = e['cusip'] or INVESCO_CUSIP.get(t, '')
         try:
             if not e['cusip']:
                 m = re.search(r'name="cusip" content="([0-9A-Z]{9})"', _text(INVESCO_PAGE.format(t)))

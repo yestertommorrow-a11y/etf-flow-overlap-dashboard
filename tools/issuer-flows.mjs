@@ -18,8 +18,11 @@ const DEFAULT = ['SPY', 'XLK', 'XLF', 'XLV', 'XLE', 'XLI', 'XLU', 'XLY', 'XLC', 
 // Invesco funds: TickerInside has no flow series at all for them (SEC-filed issuer). Invesco's own site
 // publishes today's NAV and shares outstanding per fund but no history, so each daily run adds one row and
 // keeps the rows already in the published file: flows start from the second collected day.
-const INVESCO = ['RSP', 'RSPT', 'RSPF', 'RSPH', 'RSPG', 'RSPN', 'RSPC', 'RSPD', 'RSPS', 'RSPM', 'RSPR', 'RSPU',
-  'QQQM', 'SPLV', 'SPHQ', 'RSPE', 'PBW', 'PHO', 'PSI', 'PNQI', 'TAN'];
+// CUSIPs are fixed for a fund's life; written here because invesco.com serves GitHub's runners a page without them.
+const INVESCO_CUSIP = { RSP: '46137V357', RSPT: '46137V282', RSPF: '46137V340', RSPH: '46137V332', RSPG: '46137V365', RSPN: '46137V324', RSPC: '46137Y609',
+  RSPD: '46137V381', RSPS: '46137V373', RSPM: '46137V316', RSPR: '46137V290', RSPU: '46137V274', QQQM: '46138G649', SPLV: '46138E354',
+  SPHQ: '46137V241', RSPE: '46138G516', PBW: '46137V134', PHO: '46137V142', PSI: '46137V647', PNQI: '46137V530', TAN: '46138G706' };
+const INVESCO = Object.keys(INVESCO_CUSIP);
 const args = process.argv.slice(2);
 const out = args[0] && /\.json$/i.test(args[0]) ? args.shift() : 'issuer-flows.json';
 const pick = l => l.map(t => t.toUpperCase()).filter(t => /^[A-Z0-9.\-]{1,12}$/.test(t));
@@ -89,7 +92,7 @@ try { prev = JSON.parse(fs.readFileSync(out, 'utf8')).funds || {}; } catch (e) {
 // Invesco: the product page names the fund's CUSIP; Invesco's price API answers by CUSIP only.
 const invUrl = t => `https://www.invesco.com/us/financial-products/etfs/product-detail?audienceType=Investor&ticker=${t}`;
 async function invescoToday(t) {
-  const cusip = (prev[t] && prev[t].cusip) || ((await (await fetch(invUrl(t), { headers: UA })).text()).match(/name="cusip" content="([0-9A-Z]{9})"/) || [])[1];
+  const cusip = INVESCO_CUSIP[t] || (prev[t] && prev[t].cusip) || ((await (await fetch(invUrl(t), { headers: UA })).text()).match(/name="cusip" content="([0-9A-Z]{9})"/) || [])[1];
   if (!cusip) throw new Error('no CUSIP on the product page');
   const r = await fetch(`https://dng-api.invesco.com/cache/v1/accounts/en_US/shareclasses/${cusip}/prices?idType=cusip&variationType=priceListing&productType=ETF&productSubType=ETF`, { headers: UA });
   if (!r.ok) throw new Error('price API HTTP ' + r.status);
