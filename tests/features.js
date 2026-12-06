@@ -2907,3 +2907,71 @@ T('ohlcQuality: the 9/11 closure is not a gap but a 2002 gap of the same length 
   eq(Q.gaps.length, 0); eq(Q.closed.length, 1); eq(Q.closed[0].days, 7); ok(Q.clean);
   const R = E.ohlcQuality([{ d: '2002-09-10', c: 99 }, { d: '2002-09-17', c: 94 }]); eq(R.gaps.length, 1); eq(R.closed.length, 0);
 });
+
+// ---- dec6 exp 189: near-clones get a plain fee-gap line (found live: SPY vs IVV, active share 0.1%, showed no cost line at all) ----
+T('Overlap near-clone with different fees says the dearer one costs the gap for nothing; same fees say nothing (stubbed)', async () => {
+  for (const [ea, eb, want] of [[0.09, 0.03, true], [0.03, 0.03, false]]) {
+    const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+    try {
+      await until(() => f.contentWindow.ETF);
+      const H = Array.from({ length: 100 }, (_, i) => ['X' + i, 1]);
+      stubBatch(f.contentWindow, { AAA: { holdings: H, expense_ratio: ea }, BBB: { holdings: H, expense_ratio: eb } });
+      const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+      await until(() => /Returns &/.test(d2.getElementById('ovOut').textContent), 20000);
+      const p = d2.querySelector('#ovOut .ovTwin');
+      if (want) ok(p && /AAA and BBB hold almost the same thing \(active share 0\.0%\), so AAA’s extra 0\.06% a year \(0\.09% vs 0\.03%\) buys next to nothing: about \$6 a year per \$10,000/.test(p.textContent), p && p.textContent);
+      else ok(!p, 'no twin line for equal fees');
+    } finally { f.remove(); }
+  }
+});
+
+// ---- dec6 exp 190: TickerInside "US Listed" is labelled "No sector in file (US-listed)", not "ADR / foreign" (found live: RKT, ALAB are US companies) ----
+T('Sectors labels a "US Listed" holding as no sector in file and ranks it after a smaller real sector (stubbed sector lookup)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF); const w2 = f.contentWindow;
+    stubBatch(w2, { AAA: { holdings: [['X1', 60], ['X2', 40]] }, BBB: { holdings: [['X1', 50], ['X2', 50]] } });
+    const inner = w2.fetch; w2.fetch = async (url, o) => { const u = String(url); return /\/sec\/x1\.json/.test(u) ? new Response(JSON.stringify({ sector: 'US Listed', industry: null }), { status: 200 }) : /\/sec\/x2\.json/.test(u) ? new Response(JSON.stringify({ sector: 'Financials' }), { status: 200 }) : inner(url, o); };
+    const d2 = f.contentDocument; d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    await until(() => /holdings classified/.test(d2.getElementById('secOut').textContent), 30000);
+    const t = d2.getElementById('secOut').textContent; ok(/No sector in file \(US-listed\)/.test(t) && !/ADR/.test(t), t.slice(0, 300));
+    ok(/40\.0%Largest group, AAAFinancials/.test(t), 'a real sector is the largest group even though the US-listed bucket is bigger');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 191: Fund Browser "Holds stock" lists every fund holding a stock, with its weight (screen?holds=, no issuer needed) ----
+T('Fund Browser Holds stock queries screen?holds= without an issuer, heads "Funds holding NVDA" and shows each weight; none found is explained (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-funds'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2), urls = [];
+    w2.fetch = async (url, o) => { const u = String(url); if (/\/screen\?/.test(u)) { urls.push(u); const hit = /holds=NVDA/.test(u); return new Response(JSON.stringify({ total: hit ? 2 : 0, funds: hit ? [{ ticker: 'SHOC', name: 'Semis', weight_pct: 21.79 }, { ticker: 'QQQ', name: 'Nasdaq', weight_pct: 8.1 }] : [] }), { status: 200 }); } return real(url, o); };
+    const d2 = f.contentDocument, o = d2.getElementById('fbOut'); d2.getElementById('fbIssuer').value = ''; d2.getElementById('fbHolds').value = 'nvda'; d2.getElementById('fbRun').click();
+    const h = await until(() => o.querySelector('h2'), 20000);
+    ok(/^Funds holding NVDA · 2 of 2 funds/.test(h.textContent), h.textContent); ok(urls.some(u => /screen\?holds=NVDA&limit=50/.test(u)) && !urls.some(u => /issuer=/.test(u)), urls.join(' '));
+    eq(o.querySelector('.fbHeld').textContent, '· 21.79% NVDA');
+    await until(() => !d2.getElementById('fbRun').disabled, 5000); d2.getElementById('fbHolds').value = 'ZZZZ'; d2.getElementById('fbRun').click();
+    const m = await until(() => o.querySelector('.fbNoHolder'), 20000); ok(/No covered fund lists ZZZZ among its holdings/.test(m.textContent), m.textContent);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 192: Fund Browser sorts by the held stock's weight (biggest NVDA bets first) ----
+T('Fund Browser "Largest weight in held stock" sort puts the heaviest holder first, funds without a weight last (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-funds'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?/.test(String(url)) ? new Response(JSON.stringify({ total: 3, funds: [{ ticker: 'BIG', name: 'Big', net_assets: 9e11, weight_pct: 7 }, { ticker: 'NOW', name: 'No weight', net_assets: 5e11 }, { ticker: 'SEMI', name: 'Semis', net_assets: 2e8, weight_pct: 21.8 }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument, o = d2.getElementById('fbOut'); d2.getElementById('fbIssuer').value = ''; d2.getElementById('fbHolds').value = 'NVDA'; d2.getElementById('fbRun').click();
+    await until(() => o.querySelectorAll('tbody tr').length >= 3, 20000);
+    const s = d2.getElementById('fbSort'); s.value = 'held'; s.dispatchEvent(new w2.Event('change'));
+    const order = [...o.querySelectorAll('.fbBtn[data-act="a"]')].map(b => b.dataset.t); eq(order.join(','), 'SEMI,BIG,NOW');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 193: the Fund Browser CSV carries the held stock's weight when Holds stock is used ----
+T('fundsCsv with a held stock adds NVDA_weight_pct as the last column (blank when unknown); without one the header is unchanged', (w, d, E) => {
+  const t = E.fundsCsv([{ ticker: 'SEMI', name: 'Semis', weight_pct: 21.79 }, { ticker: 'NOW', name: 'None' }], 'NVDA').split('\n');
+  eq(t[0], 'ticker,name,category,expense_ratio_pct,net_assets_usd,holdings,NVDA_weight_pct'); eq(t[1], 'SEMI,Semis,,,,,21.79'); eq(t[2], 'NOW,None,,,,,');
+  eq(E.fundsCsv([{ ticker: 'A' }]).split('\n')[0], 'ticker,name,category,expense_ratio_pct,net_assets_usd,holdings');
+});
