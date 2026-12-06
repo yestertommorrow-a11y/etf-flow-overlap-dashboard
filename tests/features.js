@@ -2460,3 +2460,61 @@ T('Overlap notes when one fund has no fund facts at all, and only for that fund 
     ok(/no fund facts \(cost, assets, returns\) for NOF/.test(n.textContent)); eq(d2.querySelectorAll('#ovOut .ovNoFacts').length, 1);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 153: Fund Browser greys out Flows for SEC-filed funds (found live: every Direxion fund offered Flows, none has any) ----
+T('Fund Browser disables Flows for a fund whose holdings come from SEC filings, keeps it for others (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ total: 2, funds: [{ ticker: 'LEV', name: 'Lev 3X', layer: 'sec_nport_derivatives', net_assets: 2e9 }, { ticker: 'DAY', name: 'Daily', layer: 'issuer', net_assets: 1e9 }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'TestIssuer'; d2.getElementById('fbRun').click();
+    const lev = await until(() => d2.querySelector('.fbBtn[data-act="f"][data-t="LEV"]'), 20000);
+    ok(lev.disabled); ok(/SEC filings/.test(lev.title)); ok(!d2.querySelector('.fbBtn[data-act="f"][data-t="DAY"]').disabled);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 154: Correlation also takes a ticker TickerInside does not cover (a stock) when a daily price file exists ----
+T('Correlation includes an uncovered ticker through its daily price file; an uncovered one without a file is still left out (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-corr'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow;
+    stubBatch(w2, { AAA: { weekly: weekly(1, 0.02), weeks_end: '2026-11-27' }, BBB: { weekly: weekly(2, 0.04), weeks_end: '2026-11-27' } });
+    const rows = ['Date,Open,High,Low,Close']; let c = 50;
+    for (let t = Date.parse('2023-10-02'); t <= Date.parse('2026-11-27'); t += 864e5) { const dd = new Date(t), wd = dd.getUTCDay(); if (wd === 0 || wd === 6) continue; c *= 1 + 0.012 * Math.cos(t / 864e5); rows.push(`${dd.toISOString().slice(0, 10)},${c},${c},${c},${c}`); }
+    const inner = w2.fetch; w2.fetch = async (url, o) => /STK-ohlc\.csv/.test(String(url)) ? new Response(rows.join('\n'), { status: 200 }) : /-ohlc\.csv/.test(String(url)) ? new Response('', { status: 404 }) : inner(url, o);
+    const d2 = f.contentDocument; d2.getElementById('corrTickers').value = 'AAA, STK, BBB, NOPE'; d2.getElementById('corrRun').click();
+    await until(() => /built from the daily price file/.test(d2.getElementById('corrOut').textContent), 20000);
+    const t = d2.getElementById('corrOut').textContent;
+    ok(/weekly returns of STK are built from the daily price file/.test(t)); ok(/NOPE left out: No data/.test(t)); ok(!/STK left out/.test(t));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 155: Correlation says how to get a missing ticker in (start.bat) ----
+T('Correlation names tickers with no daily file either and points to start.bat; none missing, no such note (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-corr'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow;
+    stubBatch(w2, { AAA: { weekly: weekly(1, 0.02), weeks_end: '2026-11-27' }, BBB: { weekly: weekly(2, 0.04), weeks_end: '2026-11-27' } });
+    const inner = w2.fetch; w2.fetch = async (url, o) => /-ohlc\.csv/.test(String(url)) ? new Response('', { status: 404 }) : inner(url, o);
+    const d2 = f.contentDocument; d2.getElementById('corrTickers').value = 'AAA, BBB, NOPE'; d2.getElementById('corrRun').click();
+    await until(() => /start\.bat/.test(d2.getElementById('corrOut').textContent), 20000);
+    ok(/no daily price file for NOPE either: a plain web host has only SOXL, SOXX, JPM, SPY; start the dashboard with start\.bat/.test(d2.getElementById('corrOut').textContent));
+    d2.getElementById('corrTickers').value = 'AAA, BBB'; d2.getElementById('corrRun').click();
+    await until(() => !/NOPE/.test(d2.getElementById('corrOut').textContent) && d2.querySelector('#corrOut .card'), 20000); ok(!/start\.bat/.test(d2.getElementById('corrOut').textContent));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 156: the keyboard help lists Enter-to-run ----
+T('Keyboard help lists "Enter in a ticker box — run the tab"', (w, d, E) => {
+  E.toggleHelp(true); const h = d.getElementById('kbdHelp');
+  ok(/Enter in a ticker box\s*run the tab/.test(h.textContent), h.textContent.slice(0, 200)); E.toggleHelp(false);
+});
+
+// ---- dec6 exp 157: Correlation says up front that leveraged funds and stocks can be filled in from daily prices ----
+T('Correlation tab explains the daily-price fill-in before any run', (w, d) => {
+  const p = d.querySelector('#tab-corr .corrHelp'); ok(p);
+  ok(/filled in from its daily price file/.test(p.textContent) && /SOXL, SOXX, JPM and SPY on the web page/.test(p.textContent) && /start\.bat/.test(p.textContent));
+});
