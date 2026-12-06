@@ -2648,3 +2648,59 @@ T('Fund Browser summary says how many listed funds have holdings over a month ol
     const n = await until(() => d2.querySelector('#fbOut .fbStaleN'), 20000); eq(n.textContent, '2 with holdings over a month old');
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 168: "Moving in several ETFs" says when no fund actually traded (moves are price drift) ----
+T('chgAllDrift: every shown step traded under 0.05 pp is drift; one real trade or a missing figure is not', (w, d, E) => {
+  const S = tp => ({ sel: null, period: 'latest', steps: [{ traded_pp: 5 }, { traded_pp: tp }] });
+  eq(E.chgAllDrift([S(0), S(0.01)]), true); eq(E.chgAllDrift([S(0), S(0.3)]), false); eq(E.chgAllDrift([S(0), S(null)]), false); eq(E.chgAllDrift([]), false);
+  eq(E.chgAllDrift([{ sel: 0, steps: [{ traded_pp: 0 }, { traded_pp: 9 }] }]), true); eq(E.chgAllDrift([{ sel: null, period: '3m', steps: [{ traded_pp: 0 }] }]), false);
+});
+
+// ---- dec6 exp 169: Fund Browser "Vol" opens the fund in Volatility ----
+T('Fund Browser Vol button puts the fund in Volatility, opens the tab and loads prices (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ total: 1, funds: [{ ticker: 'AAA', name: 'Alpha' }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'TestIssuer'; d2.getElementById('fbRun').click();
+    const b = await until(() => d2.querySelector('.fbBtn[data-act="v"][data-t="AAA"]'), 20000); let ran = 0; d2.getElementById('volRepo').onclick = () => { ran++; };
+    d2.getElementById('volBench').value = 'SPY'; b.click();
+    eq(d2.getElementById('volFund').value, 'AAA'); eq(d2.getElementById('volBench').value, 'SPY'); eq(ran, 1); ok(!d2.getElementById('tab-vol').hidden);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 170: the different-dates warning says how many days apart the holdings files are ----
+T('Overlap different-dates warning gives the gap in days (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 50], ['X2', 50]], holdings_as_of: '2026-09-30' }, BBB: { holdings: [['X1', 50], ['X5', 50]], holdings_as_of: '2026-12-03' } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    const g = await until(() => d2.querySelector('#ovOut .dateGap'), 20000); eq(g.textContent, '64 days apart');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 171: Holdings Change cards link to Volatility ----
+T('Holdings Change "Volatility" puts the fund in Volatility and loads prices (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-change'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF); stubHist(f.contentWindow, { AAA: HIST_AAA });
+    const d2 = f.contentDocument; d2.getElementById('chgTickers').value = 'AAA'; d2.getElementById('chgRun').click();
+    const b = await until(() => d2.querySelector('#chgCard_AAA .chgToVol'), 20000); let ran = 0; d2.getElementById('volRepo').onclick = () => { ran++; };
+    b.click(); eq(d2.getElementById('volFund').value, 'AAA'); eq(ran, 1); ok(!d2.getElementById('tab-vol').hidden);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 172: Flows cards link to Volatility ----
+T('Flows card "Volatility" puts the fund in Volatility and loads prices (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2027, 11, 1 + i)).toISOString().slice(0, 10));
+    flowFetch(f.contentWindow, { AAA: days.map(dd => [dd, 1e6, 0, 0.1]) });
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = 'AAA'; d2.getElementById('flowRun').click();
+    const b = await until(() => d2.querySelector('#flowOut .flowToVol[data-t="AAA"]'), 20000); let ran = 0; d2.getElementById('volRepo').onclick = () => { ran++; };
+    b.click(); eq(d2.getElementById('volFund').value, 'AAA'); eq(ran, 1); ok(!d2.getElementById('tab-vol').hidden);
+  } finally { f.remove(); }
+});
