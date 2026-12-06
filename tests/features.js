@@ -3042,3 +3042,71 @@ T('Fund Browser Min weight % filters a Holds stock list live and the summary fol
     ok(/NVDA in these funds: median weight 14\.00% · 2 hold 5% or more/.test(o.querySelector('.fbHeldSum').textContent), o.querySelector('.fbHeldSum').textContent);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 199: Clear filters also clears Min weight % (else a cleared Holds stock list stayed cut) ----
+T('Fund Browser Clear filters empties Min weight % and shows every holder again (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-funds'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?/.test(String(url)) ? new Response(JSON.stringify({ total: 2, funds: [{ ticker: 'LOW', name: 'Low', weight_pct: 1 }, { ticker: 'TOP', name: 'Top', weight_pct: 21 }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument, o = d2.getElementById('fbOut'); d2.getElementById('fbIssuer').value = ''; d2.getElementById('fbHolds').value = 'NVDA'; d2.getElementById('fbRun').click();
+    await until(() => o.querySelectorAll('.fbBtn[data-act="a"]').length === 2, 20000);
+    const m = d2.getElementById('fbMinW'); m.value = '5'; m.dispatchEvent(new w2.Event('input')); eq(o.querySelectorAll('.fbBtn[data-act="a"]').length, 1);
+    d2.getElementById('fbClear').click();
+    await until(() => o.querySelectorAll('.fbBtn[data-act="a"]').length === 2, 5000); eq(m.value, ''); eq(d2.getElementById('fbHolds').value, 'NVDA');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 200: Overlap with a stock typed in offers the funds that hold it ----
+T('Overlap with an uncovered ticker keeps the explanation and its Funds holding button opens Fund Browser (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'BBB'; d2.getElementById('ovB').value = 'STK'; d2.getElementById('ovRun').click();
+    const b = await until(() => d2.querySelector('#ovOut .ovStockHolders'), 20000);
+    ok(/No data for STK — TickerInside covers ETFs only/.test(d2.getElementById('ovOut').textContent)); eq(b.textContent, 'Funds holding STK →');
+    let ran = 0; d2.getElementById('fbRun').onclick = () => { ran++; }; b.click();
+    eq(d2.getElementById('fbHolds').value, 'STK'); eq(d2.getElementById('fbIssuer').value, ''); eq(ran, 1);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 201: Sectors with a stock typed in also offers the funds that hold it ----
+T('Sectors with an uncovered ticker keeps the explanation and its Funds holding button opens Fund Browser (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('secA').value = 'STK'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    const b = await until(() => d2.querySelector('#secOut .secStockHolders'), 20000);
+    ok(/No data for STK — TickerInside covers ETFs only/.test(d2.getElementById('secOut').textContent)); eq(b.textContent, 'Funds holding STK →');
+    let ran = 0; d2.getElementById('fbRun').onclick = () => { ran++; }; b.click();
+    eq(d2.getElementById('fbHolds').value, 'STK'); eq(ran, 1); ok(!d2.getElementById('tab-funds').hidden);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 202: the Fund Browser hint explains Holds stock and its example button runs it ----
+T('Fund Browser hint mentions Holds stock; its NVDA example empties Issuer, fills Holds stock and runs (no network: run stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-funds'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const d2 = f.contentDocument, h = d2.querySelector('.fbHoldsHint'); ok(h && /type a stock in Holds stock/.test(h.textContent), h && h.textContent);
+    let ran = 0; d2.getElementById('fbRun').onclick = () => { ran++; }; h.querySelector('.fbHoldsTry').click();
+    eq(d2.getElementById('fbIssuer').value, ''); eq(d2.getElementById('fbHolds').value, 'NVDA'); eq(ran, 1);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 203: Overlap with two stocks typed in (NVDA vs AAPL) offers the holders of each ----
+T('Overlap with two uncovered tickers shows a Funds holding button for each; the same ticker twice shows one (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, {});
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'STK'; d2.getElementById('ovB').value = 'STQ'; d2.getElementById('ovRun').click();
+    await until(() => d2.querySelectorAll('#ovOut .ovStockHolders').length === 2, 20000);
+    eq([...d2.querySelectorAll('#ovOut .ovStockHolders')].map(b => b.dataset.h).join(','), 'STK,STQ');
+    d2.getElementById('ovB').value = 'STK'; d2.getElementById('ovRun').click();
+    await until(() => d2.querySelectorAll('#ovOut .ovStockHolders').length === 1, 20000); ok(true);
+  } finally { f.remove(); }
+});
