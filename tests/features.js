@@ -2141,3 +2141,35 @@ T('Volatility: a ticker with no daily file falls back to weekly returns, close-b
     const e = await until(() => d2.querySelector('#volOut .err'), 20000); ok(/No daily prices for ZZZ/.test(e.textContent), e.textContent);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 132: the window box says "weeks" in weekly mode and "sessions" otherwise ----
+T('Volatility: the window label reads "Window (weeks)" for a weekly fallback (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-vol'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => { const u = String(url);
+      if (/-ohlc\.csv/.test(u)) return new Response('<!DOCTYPE html>', { status: 404 });
+      if (/\/fund\/AAA\.json/i.test(u)) return new Response(JSON.stringify({ weekly: weekly(1, 0.02), weeks_end: '2027-11-26' }), { status: 200 });
+      return /tickerinside\.com/.test(u) ? new Response('{}', { status: 404 }) : real(url, o); };
+    const d2 = f.contentDocument, lab = d2.querySelector('label[for="volWindow"]'); eq(lab.textContent, 'Window (sessions)');
+    d2.getElementById('volFund').value = 'AAA'; d2.getElementById('volBench').value = ''; d2.getElementById('volRun').click();
+    await until(() => d2.querySelector('#volOut .weeklyNote'), 20000); eq(lab.textContent, 'Window (weeks)');
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 133: weekly mode says "weekly" in the moves and normal-curve cards ----
+T('Volatility weekly fallback: cards say "Biggest weekly moves" and "Weekly returns vs a normal curve" (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-vol'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => { const u = String(url);
+      if (/-ohlc\.csv/.test(u)) return new Response('<!DOCTYPE html>', { status: 404 });
+      if (/\/fund\/AAA\.json/i.test(u)) return new Response(JSON.stringify({ weekly: weekly(1, 0.02), weeks_end: '2027-11-26' }), { status: 200 });
+      return /tickerinside\.com/.test(u) ? new Response('{}', { status: 404 }) : real(url, o); };
+    const d2 = f.contentDocument; d2.getElementById('volFund').value = 'AAA'; d2.getElementById('volBench').value = ''; d2.getElementById('volRun').click();
+    const c = await until(() => d2.getElementById('volExtremes'), 20000); eq(c.querySelector('h2').textContent, 'Biggest weekly moves');
+    const t = d2.getElementById('volTails'); eq(t.querySelector('h2').textContent, 'Weekly returns vs a normal curve'); ok(/weekly returns/.test(t.querySelector('.meta').textContent), t.querySelector('.meta').textContent);
+  } finally { f.remove(); }
+});

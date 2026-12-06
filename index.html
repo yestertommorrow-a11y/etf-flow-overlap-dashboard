@@ -1948,6 +1948,7 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
   }
 
   const volState = { fund: null, bench: null, mode: '', generated: '', tp: 252 };
+  const volPer = () => volState.fund && volState.fund.rows && volState.fund.rows.weekly ? 'weekly' : 'daily';   // wording for the loaded series
   let volLoadSeq = 0;   // newest load wins: the tab's auto-demo must not overwrite a later click
   const volLabelOf = n => (VOL_ESTIMATORS.find(x => x[0] === n) || [, n])[1];
   const volFmt = (name, v) => v == null || !Number.isFinite(v) ? '—' : VOL_NONVOL.has(name) ? v.toFixed(2) : (v * 100).toFixed(2) + '%';
@@ -2602,7 +2603,7 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
     const X = extremeDays(S.fund.rows, S.bench && S.bench.rows.length ? S.bench.rows : null); if (!X.worst.length) return '';
     const hasB = S.bench && S.bench.rows.length, p = v => v == null ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(2) + '%';
     const tbl = (rows, title) => `<div><div class="overlap-label">${title}</div><table><thead><tr><th>Date</th><th class="n">${esc(t)}</th>${hasB ? `<th class="n">${esc(S.bench.ticker)}</th>` : ''}</tr></thead><tbody>${rows.map(x => `<tr><td>${esc(x.d)}</td><td class="n ${x.ret >= 0 ? 'in' : 'out'}">${p(x.ret)}</td>${hasB ? `<td class="n">${p(x.bench)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
-    return `<div class="card" id="volExtremes"><header><h2>Biggest daily moves</h2><span class="meta">${esc(t)} · close to close${hasB ? ' · benchmark the same day' : ''}</span></header><div class="body"><div class="grid2">${tbl(X.worst, 'Worst ' + X.worst.length + ' days')}${tbl(X.best, 'Best ' + X.best.length + ' days')}</div></div></div>`;
+    return `<div class="card" id="volExtremes"><header><h2>Biggest ${volPer()} moves</h2><span class="meta">${esc(t)} · close to close${hasB ? ' · benchmark the same ' + (volPer() === 'weekly' ? 'week' : 'day') : ''}</span></header><div class="body"><div class="grid2">${tbl(X.worst, 'Worst ' + X.worst.length + ' days')}${tbl(X.best, 'Best ' + X.best.length + ' days')}</div></div></div>`;
   }
   // every volatility estimator side by side on the same window: latest value and where it sits in its own history
   function estimatorTable(ds, w, tp, closeOnly) {
@@ -2649,7 +2650,7 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
   }
   function tailCard(S, t) {
     const T = tailStats(S.fund.rows); if (!T) return '';
-    return `<div class="card" id="volTails"><header><h2>Daily returns vs a normal curve</h2><span class="meta">${esc(t)} · ${T.n} daily returns</span></header><div class="body">
+    return `<div class="card" id="volTails"><header><h2>${volPer() === 'weekly' ? 'Weekly' : 'Daily'} returns vs a normal curve</h2><span class="meta">${esc(t)} · ${T.n} ${volPer()} returns</span></header><div class="body">
       ${volHistogram(T.r, 'Raw')}
       <table style="margin-top:8px"><tbody>
         <tr><td>Skew</td><td class="n">${T.skew.toFixed(2)}</td><td class="msg">below 0: big down days are larger or more common than big up days</td></tr>
@@ -2693,7 +2694,8 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
     // stable ids (from the title, minus the ticker and estimator names) so a folded card stays folded across funds
     const cardId = title => 'vol-' + String(title).replace(/<[^>]*>|&[a-z]+;/g, ' ').replace(new RegExp('\\b(' + [t, S.bench ? S.bench.ticker : ''].concat(VOL_ESTIMATORS.map(e => e[1])).filter(Boolean).map(x => x.replace(/[^A-Za-z0-9-]/g, '')).join('|') + ')\\b', 'gi'), ' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const card = (title, meta, body) => `<div class="card" id="${cardId(title)}"><header><h2>${title}</h2><span class="meta">${meta}</span></header><div class="body">${body}</div></div>`;
-    const weeklyNote = S.fund.rows.weekly ? '<p class="weeklyNote msg" style="color:var(--mv)">⚠ <b>Weekly data.</b> No daily price file is published for ' + esc(S.fund.ticker) + ', so this view uses its <b>weekly returns</b> from TickerInside: one point per week, annualised with 52 periods a year, and “sessions”, “daily” and “day” below mean weeks. Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need daily prices: use SOXL, SOXX, JPM or SPY here, or run the dashboard locally with start.bat.</p>' : '';
+    const weeklyNote = S.fund.rows.weekly ? '<p class="weeklyNote msg" style="color:var(--mv)">⚠ <b>Weekly data.</b> No daily price file is published for ' + esc(S.fund.ticker) + ', so this view uses its <b>weekly returns</b> from TickerInside: one point per week, annualised with 52 periods a year, and “sessions”, “daily” and “day” below mean weeks (the window box is in weeks). Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need daily prices: use SOXL, SOXX, JPM or SPY here, or run the dashboard locally with start.bat.</p>' : '';
+    { const lb = document.querySelector('label[for="volWindow"]'); if (lb) lb.textContent = S.fund.rows.weekly ? 'Window (weeks)' : 'Window (sessions)'; }
     const partial = weeklyNote || ((S.fund.rows.partial || (S.bench && S.bench.rows.partial)) ? '<p class="msg" style="color:var(--mv)">⚠ ' + (S.fund.rows.partial ? 'This file has' : 'The benchmark file has') + ' no Open/High/Low on some rows, so only close-based estimators are offered. Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need all four prices.</p>' : '');
     const badRows = S.fund.rows.inconsistent || 0;
     const inconsistent = badRows ? `<p class="msg" style="color:var(--out)">⚠ ${badRows} of ${S.fund.rows.length} rows in this file have a Close (or Open) outside their High–Low range — usually an adjusted Close sitting on unadjusted High/Low. The prices are used as given, not clamped: range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) will read the range as wider than it really was, and Garman-Klass can turn negative and drop out. A CSV with both Close and Adj Close is scaled for you; if this warning appears, check the file's adjustment before trusting the range estimators.</p>` : '';
