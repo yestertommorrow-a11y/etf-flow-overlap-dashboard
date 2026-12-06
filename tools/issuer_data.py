@@ -14,7 +14,7 @@ CLI:
   python tools/issuer_data.py collect                 # iShares snapshot (for a daily scheduled task)
   python tools/issuer_data.py merge FILE [--allow-jumps]
                                                       # add days from the private cloud collector's ishares-daily.json
-  python tools/issuer_data.py flows [out.json]        # SPDR + iShares -> issuer-flows.json
+  python tools/issuer_data.py flows [out.json]        # SPDR + Invesco + iShares -> issuer-flows.json
   python tools/issuer_data.py ohlc SPY [out.csv]
 """
 import datetime as dt
@@ -334,6 +334,50 @@ def ishares_rows(data_dir):
     return out
 
 
+# ---------------- Invesco: today's NAV + shares outstanding per fund, kept day by day ----------------
+INVESCO_FUNDS = ['RSP', 'RSPT', 'RSPF', 'RSPH', 'RSPG', 'RSPN', 'RSPC', 'RSPD', 'RSPS', 'RSPM', 'RSPR', 'RSPU',
+                 'QQQM', 'SPLV', 'SPHQ', 'RSPE', 'PBW', 'PHO', 'PSI', 'PNQI', 'TAN']   # same list as tools/issuer-flows.mjs
+INVESCO_PAGE = 'https://www.invesco.com/us/financial-products/etfs/product-detail?audienceType=Investor&ticker={}'
+INVESCO_PRICES = ('https://dng-api.invesco.com/cache/v1/accounts/en_US/shareclasses/{}/prices'
+                  '?idType=cusip&variationType=priceListing&productType=ETF&productSubType=ETF')
+
+
+def _text(url, timeout=30):
+    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': '*/*'})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode('utf-8', 'replace')
+
+
+def collect_invesco(data_dir, funds=INVESCO_FUNDS, log=print, pause=0.7):
+    """Add today's row per Invesco fund to data/invesco-daily.json; Invesco publishes no history."""
+    path = os.path.join(data_dir, 'invesco-daily.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = {}
+    for t in funds:
+        e = saved.setdefault(t, {'cusip': '', 'rows': []})
+        try:
+            if not e['cusip']:
+                m = re.search(r'name="cusip" content="([0-9A-Z]{9})"', _text(INVESCO_PAGE.format(t)))
+                if not m:
+                    raise RuntimeError('no CUSIP on the product page')
+                e['cusip'] = m.group(1)
+            j = json.loads(_text(INVESCO_PRICES.format(e['cusip'])))
+            d, nav, sh, tna = str(j.get('effectiveDate') or '')[:10], float(j.get('nav') or 0), float(j.get('sharesOutstanding') or 0), float(j.get('marketValue') or 0)
+            if not re.match(r'^\d{4}-\d{2}-\d{2}$', d) or nav <= 0 or sh <= 0:
+                raise RuntimeError('no NAV / shares outstanding in the answer')
+            e['rows'] = sorted([x for x in e['rows'] if x[0] != d] + [[d, nav, sh, tna if tna > 0 else nav * sh]])[-KEEP_SNAPSHOTS:]
+            log('Invesco %s: %d day(s), through %s' % (t, len(e['rows']), d))
+        except Exception as ex:  # one fund must not drop the others
+            log('Invesco %s: skipped (%s)' % (t, str(ex)[:200]))
+        time.sleep(pause)
+    os.makedirs(data_dir, exist_ok=True)
+    _write(path, json.dumps(saved, separators=(',', ':')) + '\n')
+    return {t: e for t, e in saved.items() if e.get('rows')}
+
+
 # ---------------- issuer-flows.json ----------------
 def build_issuer_flows(data_dir, spdr=SPDR_FUNDS, log=print, pause=0.7):
     funds, failed = {}, {}
@@ -349,6 +393,15 @@ def build_issuer_flows(data_dir, spdr=SPDR_FUNDS, log=print, pause=0.7):
             failed[t] = str(e)[:200]
             log('SPDR %s: skipped (%s)' % (t, failed[t]))
         time.sleep(pause)                                          # be gentle with the issuer's site
+    try:
+        inv = collect_invesco(data_dir, log=log)
+    except Exception as e:
+        inv = {}
+        log('Invesco: skipped (%s)' % e)
+    for t, e in inv.items():
+        funds[t] = {'issuer': 'Invesco', 'snapshot': True, 'cusip': e['cusip'], 'source_url': INVESCO_PAGE.format(t),
+                    'through': e['rows'][-1][0], 'columns': ['date', 'nav', 'shares_outstanding', 'total_net_assets'],
+                    'rows': e['rows'][-KEEP_ROWS:]}
     ish = ishares_rows(data_dir)
     for t, e in ish.items():
         if t in funds:
@@ -361,7 +414,7 @@ def build_issuer_flows(data_dir, spdr=SPDR_FUNDS, log=print, pause=0.7):
     return {
         'schema': 'etf-issuer-flows/1',
         'generated_at': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-        'source': 'State Street SPDR daily NAV history files (ssga.com); iShares product screener, saved daily on this PC (ishares.com)',
+        'source': 'State Street SPDR daily NAV history files (ssga.com); iShares product screener and Invesco daily fund prices, saved daily on this PC (ishares.com, invesco.com)',
         'method': ('Raw daily NAV, shares outstanding and net assets (iShares: net assets / NAV). The dashboard derives '
                    'flow = change in shares outstanding x NAV and checks the timing against TickerInside before using it.'),
         'ishares_days': len({r[0] for e in ish.values() for r in e['rows']}),

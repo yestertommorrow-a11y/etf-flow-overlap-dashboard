@@ -51,6 +51,8 @@ Daily net creations/redemptions (in USD) over the last 1–20 closes, derived fr
 
 **Gap-fill when the publisher's flows lag:** `tools/issuer-flows.mjs` (run daily by the refresh workflow) reads SPDR's public daily NAV-history files and writes `issuer-flows.json`. The tab derives flow = Δ shares outstanding × NAV for days after TickerInside's last flow day, checks the timing against TickerInside's own flows on the days both cover (used only if the median difference is ≤ 15% over ≥ 5 days), and draws those days as lighter dashed bars, named in a banner. Days still missing are hollow amber slots, left out of totals.
 
+**Invesco funds (RSP, RSPT … RSPU, QQQM, SPLV and others):** TickerInside publishes no flows for them, and Invesco publishes no history, only each day's NAV and shares outstanding. The same daily job saves one row per fund per run into `issuer-flows.json`, keeping earlier rows, so their flows build up from the first collected day (the first flow needs two days). The Flows tab shows these funds from the issuer's numbers alone, labelled **not checked** because there is nothing to compare them against.
+
 ### 🔁 1-vs-1 Overlap — "are these two baskets the same basket?"
 Overlap by weight (`Σ min(wᴀ, wʙ)`), active share (`½ Σ|wᴀ − wʙ|`), names in common (Jaccard), shares of top-5/10 of the overlap, sector breakdown of the shared weight, holdings unique to each side, plus a head-to-head risk/return table (52-week and full-history returns, volatility, beta, correlation). Known failure modes are flagged, not hidden:
 

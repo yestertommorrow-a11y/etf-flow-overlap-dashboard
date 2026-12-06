@@ -1,4 +1,4 @@
-// Fetch SPDR's public daily NAV-history files (NAV, shares outstanding, net assets per
+// Fetch SPDR's public daily NAV-history files, plus Invesco's daily NAV and shares outstanding, (NAV, shares outstanding, net assets per
 // trading day) and write issuer-flows.json next to index.html. The Flows tab uses it to
 // fill days that TickerInside has not published flows for yet.
 //
@@ -15,9 +15,17 @@ import zlib from 'node:zlib';
 
 const DEFAULT = ['SPY', 'XLK', 'XLF', 'XLV', 'XLE', 'XLI', 'XLU', 'XLY', 'XLC', 'XLP', 'XLB', 'XLRE',
   'DIA', 'MDY', 'SPYG', 'SPYV', 'SPTM', 'XBI', 'KRE', 'KBE', 'XOP', 'XHB', 'XME', 'XRT'];   // SPDR funds TickerInside measures flows for (gold trusts and renamed funds left out: nothing to check them against)
+// Invesco funds: TickerInside has no flow series at all for them (SEC-filed issuer). Invesco's own site
+// publishes today's NAV and shares outstanding per fund but no history, so each daily run adds one row and
+// keeps the rows already in the published file: flows start from the second collected day.
+const INVESCO = ['RSP', 'RSPT', 'RSPF', 'RSPH', 'RSPG', 'RSPN', 'RSPC', 'RSPD', 'RSPS', 'RSPM', 'RSPR', 'RSPU',
+  'QQQM', 'SPLV', 'SPHQ', 'RSPE', 'PBW', 'PHO', 'PSI', 'PNQI', 'TAN'];
 const args = process.argv.slice(2);
 const out = args[0] && /\.json$/i.test(args[0]) ? args.shift() : 'issuer-flows.json';
-const tickers = (args.length ? args : DEFAULT).map(t => t.toUpperCase()).filter(t => /^[A-Z0-9.\-]{1,12}$/.test(t));
+const pick = l => l.map(t => t.toUpperCase()).filter(t => /^[A-Z0-9.\-]{1,12}$/.test(t));
+const asked = args.length ? pick(args) : null;
+const tickers = asked ? asked.filter(t => !INVESCO.includes(t)) : DEFAULT;
+const invesco = asked ? asked.filter(t => INVESCO.includes(t)) : INVESCO;
 const KEEP = 70;   // trading days kept per fund: covers the 20-close flow window plus calibration days
 const urlFor = t => `https://www.ssga.com/us/en/intermediary/library-content/products/fund-data/etfs/us/navhist-us-en-${t.toLowerCase()}.xlsx`;
 
@@ -74,10 +82,39 @@ function readNavHistory(buf) {
   return data;
 }
 
+const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; etf-dashboard-refresh)' };
+let prev = {};
+try { prev = JSON.parse(fs.readFileSync(out, 'utf8')).funds || {}; } catch (e) { /* first run: nothing collected yet */ }
+
+// Invesco: the product page names the fund's CUSIP; Invesco's price API answers by CUSIP only.
+const invUrl = t => `https://www.invesco.com/us/financial-products/etfs/product-detail?audienceType=Investor&ticker=${t}`;
+async function invescoToday(t) {
+  const cusip = (prev[t] && prev[t].cusip) || ((await (await fetch(invUrl(t), { headers: UA })).text()).match(/name="cusip" content="([0-9A-Z]{9})"/) || [])[1];
+  if (!cusip) throw new Error('no CUSIP on the product page');
+  const r = await fetch(`https://dng-api.invesco.com/cache/v1/accounts/en_US/shareclasses/${cusip}/prices?idType=cusip&variationType=priceListing&productType=ETF&productSubType=ETF`, { headers: UA });
+  if (!r.ok) throw new Error('price API HTTP ' + r.status);
+  const j = await r.json(), d = String(j.effectiveDate || '').slice(0, 10), nav = Number(j.nav), sh = Number(j.sharesOutstanding), tna = Number(j.marketValue);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !(nav > 0) || !(sh > 0)) throw new Error('no NAV / shares outstanding in the answer');
+  return { cusip, row: [d, nav, sh, tna > 0 ? tna : nav * sh] };
+}
+
 const funds = {}, failed = {};
+for (const t of invesco) {
+  const old = prev[t] && prev[t].issuer === 'Invesco' && Array.isArray(prev[t].rows) ? prev[t] : null;
+  try {
+    const { cusip, row } = await invescoToday(t);
+    const rows = (old ? old.rows.filter(r => r[0] !== row[0]) : []).concat([row]).sort((a, b) => a[0].localeCompare(b[0])).slice(-KEEP);
+    funds[t] = { issuer: 'Invesco', snapshot: true, cusip, source_url: invUrl(t), through: rows[rows.length - 1][0], columns: ['date', 'nav', 'shares_outstanding', 'total_net_assets'], rows };
+    console.log(`${t}: ${rows.length} saved day(s), through ${funds[t].through}`);
+  } catch (e) {
+    failed[t] = String(e.message || e); console.error(`${t}: skipped — ${failed[t]}`);
+    if (old) funds[t] = old;   // keep the days already collected
+  }
+  await new Promise(res => setTimeout(res, 700));
+}
 for (const t of tickers) {
   try {
-    const r = await fetch(urlFor(t), { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; etf-dashboard-refresh)' }, redirect: 'follow' });
+    const r = await fetch(urlFor(t), { headers: UA, redirect: 'follow' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const rows = readNavHistory(Buffer.from(await r.arrayBuffer()));
     if (rows.length < 3) throw new Error('only ' + rows.length + ' usable rows');
@@ -90,8 +127,8 @@ if (!Object.keys(funds).length) { console.error('no fund files read — leaving 
 const doc = {
   schema: 'etf-issuer-flows/1',
   generated_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
-  source: 'State Street Global Advisors (SPDR) daily NAV history files, ssga.com',
-  method: 'Raw daily NAV, shares outstanding and net assets. The dashboard derives flow = change in shares outstanding × NAV and checks the timing against TickerInside before using it.',
+  source: 'State Street Global Advisors (SPDR) daily NAV history files, ssga.com; Invesco daily fund prices, invesco.com (one day per run, collected from the first run on)',
+  method: 'Raw daily NAV, shares outstanding and net assets. The dashboard derives flow = change in shares outstanding × NAV and checks the timing against TickerInside before using it; Invesco funds have no TickerInside flows to check against and are labelled not checked.',
   funds, failed
 };
 fs.writeFileSync(out, JSON.stringify(doc) + '\n');

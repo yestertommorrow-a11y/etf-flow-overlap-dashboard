@@ -3142,3 +3142,27 @@ T('Flows gap banner: no stale "this PC" wording; a fund without issuer data gets
     const n = d2.querySelector('#flowOut .flowWhyNone'); ok(n && /AAA:/.test(n.textContent) && /not published on this page/.test(n.textContent) || n && /no issuer file feeds the gap-fill/.test(n.textContent), n ? n.textContent : 'no reason line: ' + t.slice(0, 300));
   } finally { f.remove(); }
 });
+
+// ---- dec6: funds TickerInside has no flows for (Invesco) are built from the issuer's own daily numbers, labelled not checked ----
+T('Flows: an Invesco fund with no TickerInside series uses the issuer file; one saved day explains the wait (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2), days = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'];
+    const cols = ['date', 'nav', 'shares_outstanding', 'total_net_assets'];
+    const iss = { schema: 'etf-issuer-flows/1', generated_at: '2026-12-05T12:00:00Z', funds: {
+      INV: { issuer: 'Invesco', snapshot: true, columns: cols, rows: days.map((d, i) => [d, 10, [1e6, 1.1e6, 1.05e6, 1.05e6][i], 1e7]) },
+      ONE: { issuer: 'Invesco', snapshot: true, columns: cols, rows: [['2026-12-04', 10, 1e6, 1e7]] } } };
+    w2.fetch = async (url, o) => { const u = String(url);
+      return /etf-flows\/series\.json/.test(u) ? new Response(JSON.stringify({ columns: ['close', 'flow_usd'], series: { AAA: days.map(d => [d, 1e6]) } }), { status: 200 })
+        : /issuer-flows\.json/.test(u) ? new Response(JSON.stringify(iss), { status: 200 }) : /tickerinside\.com/.test(u) ? new Response('{}', { status: 404 }) : real(url, o); };
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = 'INV ONE'; d2.getElementById('flowRun').click();
+    const note = await until(() => d2.querySelector('#flowOut .flowIssOnly'), 20000);
+    ok(/INV/.test(note.textContent) && /Invesco, 3 day\(s\) 12-02 → 12-04/.test(note.textContent) && /Not checked/.test(note.textContent), note.textContent);
+    const row = [...d2.querySelectorAll('#flowOut table tbody tr')].find(r => /^INV/.test(r.cells[0].textContent));
+    ok(row && /\+\$0\.5M/.test(row.cells[1].textContent), row ? row.cells[1].textContent : 'no INV row');
+    const t = d2.getElementById('flowOut').textContent;
+    ok(/ONE: no TickerInside flow series for ONE; its issuer's own numbers are collected daily but Invesco publishes no history: the daily refresh job has saved 1 day/.test(t), t.slice(0, 500));
+    ok(!/TickerInside's flows stop at/.test(t), 'no TickerInside gap banner for issuer-only funds');
+  } finally { f.remove(); }
+});

@@ -637,7 +637,7 @@ const sumF = a => a.reduce((t, x) => t + (x.f || 0), 0);
   // one timing agrees (median error ≤ 15% over ≥ 5 days). Nothing is shown on trust.
   function issuerFlowsFor(rec, ti) {
     const rows = (rec && Array.isArray(rec.rows) ? rec.rows : []).filter(r => Array.isArray(r) && r[1] > 0 && r[2] > 0).slice().sort((a, b) => String(a[0]).localeCompare(String(b[0])));
-    if (rows.length < 2) return { ok: false, why: rec && rec.issuer === 'iShares' ? `iShares publishes no history: this PC has saved ${rows.length} day so far (${rows.length ? fmtD(rows[0][0]) : '—'}), and flows start from the second saved day` : 'too few issuer rows' };
+    if (rows.length < 2) return { ok: false, why: rec && (rec.issuer === 'iShares' || rec.snapshot) ? `${rec.issuer} publishes no history: ${rec.issuer === 'iShares' ? 'this PC' : 'the daily refresh job'} has saved ${rows.length} day so far (${rows.length ? fmtD(rows[0][0]) : '—'}), and flows start from the second saved day` : 'too few issuer rows' };
     const derive = lag => {
       const m = new Map();
       for (let i = 0; i < rows.length; i++) {
@@ -765,7 +765,17 @@ const sumF = a => a.reduce((t, x) => t + (x.f || 0), 0);
     const n = Number($('flowPeriod').value), out = $('flowOut');
     if (!tickers.length) { out.innerHTML = '<p class="msg">Enter at least one ticker.</p>'; return; }
     out.innerHTML = '<p class="msg">Loading flows…</p>';
-    const res = await Promise.allSettled(tickers.map(async t => ({ t, s: await getFlowSeries(t) })));
+    // No TickerInside series (Invesco and other SEC-filed funds): fall back to the issuer's own daily numbers when
+    // the gap-fill file collects them. Nothing to check the timing against, so every day is labelled not checked.
+    const res = await Promise.allSettled(tickers.map(async t => {
+      try { return { t, s: await getFlowSeries(t) }; } catch (e) {
+        const iss = await getIssuerFlows(), rec = iss && iss.funds && iss.funds[t];
+        if (!rec || !/^no flow series/.test(e.message)) throw e;
+        const r = issuerFlowsFor(rec, []);
+        if (!r.ok) throw new Error(`no TickerInside flow series for ${t}; its issuer's own numbers are collected daily but ${r.why}.`);
+        return { t, issOnly: rec.issuer || 'issuer', s: [...r.flows].map(([d, x]) => ({ d, f: x.f, p: x.p, pc: x.prev, est: true, uc: true, iss: rec.issuer || 'issuer' })) };
+      }
+    }));
     const ok = [], bad = [];
     // past 12 the extra tickers used to vanish without a word
     if (typed.length > 12) bad.push(`<p class="msg flowCut">Flows shows up to 12 funds: left out ${esc(typed.slice(12).join(', '))}. Run them separately or remove some.</p>`);
@@ -783,7 +793,7 @@ const sumF = a => a.reduce((t, x) => t + (x.f || 0), 0);
     // Days after a fund's last published flow are filled from the issuer's own daily file when it passes the
     // timing check (issuerFlowsFor), and otherwise drawn as hollow "not published yet" slots — never left to look current.
     const [filesNewest, iss] = await Promise.all([Promise.race([freshP, new Promise(r => setTimeout(() => r(null), 4000))]), getIssuerFlows()]);
-    const lastFlow = ok.map(o => String((o.s[o.s.length - 1] || {}).d || '')).sort().pop() || '';
+    const lastFlow = ok.filter(o => !o.issOnly).map(o => String((o.s[o.s.length - 1] || {}).d || '')).sort().pop() || '';
     const filled = [], refused = [], stillMissing = [];
     // sessions seen in any issuer file; a weekday inside their range that none of them has was a market holiday
     const tradeDays = new Set();
@@ -791,6 +801,7 @@ const sumF = a => a.reduce((t, x) => t + (x.f || 0), 0);
     Object.values((iss && iss.funds) || {}).filter(f => f.issuer !== 'iShares').forEach(f => (f.rows || []).forEach(r => r && r[0] && tradeDays.add(String(r[0]))));
     tradeDays.last = [...tradeDays].sort().pop() || '';
     ok.forEach(o => {
+      if (o.issOnly) { o.tiLast = ''; return; }   // already built from the issuer's numbers: no TickerInside gap to fill
       o.tiLast = String((o.s[o.s.length - 1] || {}).d || '');
       const rec = iss && iss.funds && iss.funds[o.t];
       const r = rec ? issuerFlowsFor(rec, o.s) : null;
@@ -823,6 +834,8 @@ const sumF = a => a.reduce((t, x) => t + (x.f || 0), 0);
         (iss && iss.generated_at ? `<br><span class="msg">Gap-fill file built ${esc(String(iss.generated_at).slice(0, 16).replace('T', ' '))} UTC${iss.ishares_days ? ` · ${esc(iss.ishares_days)} iShares day(s) saved so far` : ''}.</span>` : '') + `</div></div>`;
     }
     if (rows.length) {
+      const issOnly = rows.filter(o => o.issOnly);
+      if (issOnly.length) html += `<div class="card flowIssOnly" style="border-color:var(--mv)"><div class="body"><b style="color:var(--mv)">From the issuer only:</b> ${issOnly.map(o => `<b>${esc(o.t)}</b> (${esc(o.issOnly)}, ${o.s.length} day(s) ${esc(fmtD(o.s[0].d))} → ${esc(fmtD(o.s[o.s.length - 1].d))})`).join(' · ')}. TickerInside publishes no flows for ${issOnly.length > 1 ? 'these funds' : 'this fund'}, so each day is the change in shares outstanding × NAV from the issuer's own daily numbers, collected once a day since the refresh job started saving them (the issuer publishes no history). <b>Not checked</b> against another source, and the timing could be a day off; the window grows by one close per trading day.</div></div>`;
       html += `<div class="card"><header><h2>Net flow ranking</h2><span class="meta">last ${n} close(s) · creations − redemptions</span></header><div class="body"><table><thead><tr><th>ETF</th><th class="n">Net flow</th><th class="n">≈ % of assets</th><th class="n" title="newest day with a flow (TickerInside or issuer file)">Latest close</th><th class="n">Measured</th><th class="n" title="among every ETF TickerInside measures, on TickerInside's own days">Market rank</th><th style="width:34%">Daily flows</th></tr></thead><tbody>` +
         rows.map(o => { const l = o.w.filter(x => !x.miss).pop() || {}, rk = o.meas ? ranked.findIndex(x => x[0] === o.t) : -1, T = o.meas ? o.tot : null; return `<tr><td><b>${esc(o.t)}</b>${o.late ? `<br><span class="msg flowLate" title="No flow was published for the newest closes; this is the latest window that has data">latest data to ${esc(fmtD(o.late))}</span>` : ''}</td><td class="n ${sgn(T)}">${usd(T)}</td><td class="n ${sgn(T == null ? null : o.pctA)}">${T == null ? '—' : o.pctA.toFixed(2) + '%'}</td><td class="n ${sgn(l.f)}">${usd(l.f)}</td><td class="n">${o.meas}/${o.nm}${o.est ? `<br><span class="msg" title="days filled from the issuer's own file">${o.est} from issuer</span>` : ''}</td><td class="n">${rk < 0 ? '—' : '#' + (rk + 1) + ' / ' + ranked.length}</td><td>${flowChart(o.w)}</td></tr>`; }).join('') +
         `</tbody></table><p class="msg">≈ % of assets adds each day's flow ÷ that day's net assets, so it is approximate. Unmeasured closes (rebalance days where the two measures disagree) are shown as grey ticks and left out of sums. Market rank compares TickerInside's own days only, since other funds have no issuer gap-fill.</p></div></div>` + flowCmpCard(rows);
@@ -832,7 +845,7 @@ const sumF = a => a.reduce((t, x) => t + (x.f || 0), 0);
         let streak = 0; const sign = Math.sign((w.filter(x => x.f != null).slice(-1)[0] || {}).f || 0);
         for (let i = w.length - 1; i >= 0; i--) { if (w[i].f == null) continue; if (Math.sign(w[i].f) === sign && sign) streak++; else break; }
         const five = sumF(w.slice(-5)), k = (l, v, c = '') => `<div><div class="overlap-label">${l}</div><div class="${c}" style="font-weight:700">${v}</div></div>`;
-        html += `<div class="card"><header><h2>${esc(o.t)}</h2><button class="flowToChg" data-t="${esc(o.t)}" title="Open Holdings Change for ${esc(o.t)}: what the fund bought and sold" style="font-size:.75rem;padding:2px 8px">Holdings changes →</button><button class="flowToVol" data-t="${esc(o.t)}" title="Open ${esc(o.t)} in Volatility: risk, drawdowns and returns" style="font-size:.75rem;padding:2px 8px">Volatility →</button><span class="meta">${esc(w[0] && w[0].d)} → ${esc(w[w.length - 1] && w[w.length - 1].d)}${o.est ? ` · <span style="color:var(--mv)">after ${esc(fmtD(o.tiLast))}: from the issuer's file</span>` : ''}${w.some(x => x.miss) ? ` · <span style="color:var(--mv)">${w.filter(x => x.miss).length} day(s) not published yet</span>` : ''}</span></header><div class="body">
+        html += `<div class="card"><header><h2>${esc(o.t)}</h2><button class="flowToChg" data-t="${esc(o.t)}" title="Open Holdings Change for ${esc(o.t)}: what the fund bought and sold" style="font-size:.75rem;padding:2px 8px">Holdings changes →</button><button class="flowToVol" data-t="${esc(o.t)}" title="Open ${esc(o.t)} in Volatility: risk, drawdowns and returns" style="font-size:.75rem;padding:2px 8px">Volatility →</button><span class="meta">${esc(w[0] && w[0].d)} → ${esc(w[w.length - 1] && w[w.length - 1].d)}${o.issOnly ? ` · <span style="color:var(--mv)">every day from ${esc(o.issOnly)}'s own numbers, not checked</span>` : o.est ? ` · <span style="color:var(--mv)">after ${esc(fmtD(o.tiLast))}: from the issuer's file</span>` : ''}${w.some(x => x.miss) ? ` · <span style="color:var(--mv)">${w.filter(x => x.miss).length} day(s) not published yet</span>` : ''}</span></header><div class="body">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:12px">
             ${k('Net flow', usd(o.tot), o.tot >= 0 ? 'in' : 'out')}${k('Gross inflows', usd(sumF(pos)), 'in')}${k('Gross outflows', usd(sumF(neg)), 'out')}
             ${k('Inflow / outflow days', pos.length + ' / ' + neg.length)}${k('Last 5 closes', usd(five), five >= 0 ? 'in' : 'out')}
