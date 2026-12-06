@@ -3127,3 +3127,18 @@ T('Flows ranking: a fund with no flow in its newest 5 closes shows the latest wi
     ok(!b.querySelector('.flowLate'));
   } finally { f.remove(); }
 });
+
+// ---- dec7: the Flows gap banner explains the lag for what it is (SPDR posts late, refresh daily) and the lack of a gap-fill for other funds ----
+T('Flows gap banner: no stale "this PC" wording; a fund without issuer data gets its own reason (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10));
+    flowFetch(f.contentWindow, { AAA: days.map(dd => [dd, 1e6, 0, 0.1]) });
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = 'AAA'; d2.getElementById('flowRun').click();
+    await until(() => d2.querySelector('#flowOut .card'), 20000);
+    const t = d2.getElementById('flowOut').textContent;
+    ok(!/this PC/.test(t), 'no "this PC": ' + t.slice(0, 400));
+    const n = d2.querySelector('#flowOut .flowWhyNone'); ok(n && /AAA:/.test(n.textContent) && /not published on this page/.test(n.textContent) || n && /no issuer file feeds the gap-fill/.test(n.textContent), n ? n.textContent : 'no reason line: ' + t.slice(0, 300));
+  } finally { f.remove(); }
+});
