@@ -2588,3 +2588,63 @@ T('Sectors table puts Unclassified after a smaller real sector (stubbed sector l
     ok(names.indexOf('Information Technology') >= 0 && names.indexOf('Information Technology') < names.indexOf('Unclassified'), names.join(' | '));
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 163: the no-flows message covers trusts of iShares/SPDR too (found live: GLD and IAU) ----
+T('Flows no-series message names trusts and SEC-only funds whoever issues them (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2027, 11, 1 + i)).toISOString().slice(0, 10));
+    flowFetch(f.contentWindow, { AAA: days.map(dd => [dd, 1e6, 0, 0.1]) });
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = 'AAA, GLDX'; d2.getElementById('flowRun').click();
+    const p = await until(() => [...d2.querySelectorAll('#flowOut p.err')].find(x => /GLDX/.test(x.textContent)), 20000);
+    ok(/trusts \(gold, bitcoin: GLD, IAU\) have none, whoever issues them/.test(p.textContent), p.textContent);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 164: the Flows tab's upfront note covers trusts and SEC-only funds of any issuer ----
+T('Flows upfront note names SEC-filed funds and trusts (GLD, IAU) and points to Holdings Change', (w, d) => {
+  const p = d.querySelector('#tab-flows .flowUpfront').closest('p'); ok(p);
+  ok(/trusts \(gold such as GLD and IAU, bitcoin\) have none, whoever issues them/.test(p.textContent) && /Holdings Change tab/.test(p.textContent));
+});
+
+// ---- dec6 exp 165: Overlap and Sectors explain "No data" for a stock or uncovered ticker ----
+T('Overlap with an uncovered ticker explains that TickerInside covers ETFs only; Sectors says the same (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'STK'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    await until(() => /No data for STK/.test(d2.getElementById('ovOut').textContent), 20000);
+    ok(/No data for STK — TickerInside covers ETFs only/.test(d2.getElementById('ovOut').textContent));
+    d2.getElementById('secA').value = 'STK'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    await until(() => /No data for STK — TickerInside covers ETFs only/.test(d2.getElementById('secOut').textContent), 20000); ok(true);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 166: Fund Browser "Fresh holdings only" filter ----
+T('Fund Browser Fresh holdings only hides months-old filings and Clear brings them back (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ as_of: '2026-12-04', total: 2, funds: [{ ticker: 'OLD', name: 'Old', report_date: '2026-07-31', net_assets: 2e9 }, { ticker: 'NEW', name: 'New', report_date: '2026-12-03', net_assets: 1e9 }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'TestIssuer'; d2.getElementById('fbRun').click();
+    await until(() => /2 of 2 funds/.test((d2.querySelector('#fbOut h2') || {}).textContent || ''), 20000);
+    const box = d2.getElementById('fbFresh'); box.checked = true; box.onchange();
+    ok(/1 of 2 funds/.test(d2.querySelector('#fbOut h2').textContent)); ok(!d2.querySelector('.fbBtn[data-t="OLD"]'));
+    d2.getElementById('fbClear').click(); ok(!box.checked); ok(/2 of 2 funds/.test(d2.querySelector('#fbOut h2').textContent));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 167: Fund Browser summary counts funds with old holdings ----
+T('Fund Browser summary says how many listed funds have holdings over a month old (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ as_of: '2026-12-04', total: 3, funds: [{ ticker: 'OLD', report_date: '2026-07-31' }, { ticker: 'OLD2', report_date: '2026-09-30' }, { ticker: 'NEW', report_date: '2026-12-03' }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'TestIssuer'; d2.getElementById('fbRun').click();
+    const n = await until(() => d2.querySelector('#fbOut .fbStaleN'), 20000); eq(n.textContent, '2 with holdings over a month old');
+  } finally { f.remove(); }
+});
