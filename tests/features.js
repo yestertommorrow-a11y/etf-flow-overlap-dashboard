@@ -2204,3 +2204,43 @@ T('Volatility weekly fallback: when only the benchmark lacks a daily file, the n
     const n = await until(() => d2.querySelector('#volOut .weeklyNote'), 20000); ok(/published for BBB,/.test(n.textContent) && !/published for AAA/.test(n.textContent), n.textContent);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 136: Fund Browser heading shows the issuer name properly capitalised ----
+T('issuerLabel capitalises a lower-case typed name, keeps mixed case, prefers the file spelling', (w, d, E) => {
+  const L = E.issuerLabel;
+  eq(L([{ ticker: 'A' }], 'vanguard'), 'Vanguard');
+  eq(L([{ ticker: 'A' }], 'global x'), 'Global X');
+  eq(L([{ ticker: 'A' }], 'iShares'), 'iShares');
+  eq(L([{ ticker: 'A', issuer: 'State Street SPDR' }], 'spdr'), 'State Street SPDR');
+});
+T('Fund Browser heading for a lower-case issuer is capitalised', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ as_of: '2026-12-01', total: 1, funds: [{ ticker: 'AAA', name: 'Alpha', net_assets: 2e9 }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'testissuer'; d2.getElementById('fbRun').click();
+    const h = await until(() => d2.querySelector('#fbOut h2'));
+    ok(/^Testissuer · 1 of 1 funds/.test(h.textContent), h.textContent);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 137: a slow automatic Fund Browser load no longer overwrites a newer search ----
+T('Fund Browser: the slower automatic first load does not overwrite the search the user ran after it', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2), d2 = f.contentDocument;
+    w2.fetch = async (url, o) => {
+      const m = /\/screen\?issuer=([^&]*)/.exec(String(url)); if (!m) return real(url, o);
+      const name = decodeURIComponent(m[1]); if (/^fast/i.test(name) === false) await new Promise(r => setTimeout(r, 900));
+      return new Response(JSON.stringify({ as_of: '2026-12-01', total: 1, funds: [{ ticker: /^fast/i.test(name) ? 'FFF' : 'SSS', name: name }] }), { status: 200 });
+    };
+    d2.querySelector('[data-tab=funds]').click(); // starts the automatic load with the default issuer (slow in this stub)
+    d2.getElementById('fbIssuer').value = 'fastco'; d2.getElementById('fbRun').click();
+    await until(() => /Fastco/.test((d2.querySelector('#fbOut h2') || {}).textContent || ''), 5000);
+    await new Promise(r => setTimeout(r, 1500)); // the slow load has finished by now
+    ok(/Fastco/.test(d2.querySelector('#fbOut h2').textContent), d2.querySelector('#fbOut h2').textContent);
+    ok(!/SSS/.test(d2.getElementById('fbOut').textContent));
+  } finally { f.remove(); }
+});
