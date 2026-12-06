@@ -3110,3 +3110,20 @@ T('Overlap with two uncovered tickers shows a Funds holding button for each; the
     await until(() => d2.querySelectorAll('#ovOut .ovStockHolders').length === 1, 20000); ok(true);
   } finally { f.remove(); }
 });
+
+// ---- dec7: the Net flow ranking never goes blank: when the newest closes have no flow it shows the latest closes that do, labelled ----
+T('Flows ranking: a fund with no flow in its newest 5 closes shows the latest window that has data, labelled; a fund with data is unlabelled (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2027, 11, 1 + i)).toISOString().slice(0, 10));
+    flowFetch(f.contentWindow, { AAA: days.map((dd, i) => [dd, i < 14 ? 1e6 : null, 0, 0.1]), BBB: days.map(dd => [dd, 2e6, 0, 0.1]) });
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = 'AAA, BBB'; d2.getElementById('flowRun').click();
+    await until(() => d2.querySelector('#flowOut tbody tr'), 20000);
+    const rows = [...d2.querySelectorAll('#flowOut tbody tr')].filter(r => /^(AAA|BBB)/.test(r.textContent));
+    const a = rows.find(r => /^AAA/.test(r.textContent)), b = rows.find(r => /^BBB/.test(r.textContent));
+    ok(a.querySelector('.flowLate') && /latest data to /.test(a.querySelector('.flowLate').textContent), a.textContent);
+    ok(!/—/.test(a.cells[1].textContent) && /5\/5/.test(a.cells[4].textContent), a.cells[1].textContent + ' | ' + a.cells[4].textContent);
+    ok(!b.querySelector('.flowLate'));
+  } finally { f.remove(); }
+});

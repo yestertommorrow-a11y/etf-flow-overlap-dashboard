@@ -5,7 +5,7 @@ name: Refresh published OHLC CSVs
 # refreshes them after the US close; no API key or account is needed.
 on:
   schedule:
-    - cron: '30 3 * * 2-6'   # 03:30 UTC Tue–Sat, after the US session closes
+    - cron: '0 12 * * *'   # 12:00 UTC = 20:00 Singapore, every day (weekends just find nothing new)
   workflow_dispatch:
 
 permissions:
@@ -38,3 +38,22 @@ jobs:
             git commit -m "Refresh published OHLC CSVs and SPDR flow gap-fill"
             git push
           fi
+      - name: Health check (fails the run, so GitHub emails you, when the flow gap-fill is missing or old)
+        run: |
+          node -e "
+          const fs = require('fs');
+          const bad = [];
+          let d = null;
+          try { d = JSON.parse(fs.readFileSync('issuer-flows.json', 'utf8')); } catch (e) { bad.push('issuer-flows.json is missing or unreadable'); }
+          if (d) {
+            const built = Date.parse(d.generated_at || d.built_at || '');
+            if (!(Date.now() - built < 3 * 864e5)) bad.push('issuer-flows.json was built ' + (d.generated_at || d.built_at || 'at an unknown time') + ' (older than 3 days)');
+            const funds = d.funds || {};
+            if (Object.keys(funds).length < 10) bad.push('only ' + Object.keys(funds).length + ' funds in issuer-flows.json (expected about 24)');
+            const rows = (funds.SPY && funds.SPY.rows) || [];
+            const last = rows.length ? String(rows[rows.length - 1][0]) : '';
+            if (!last || (Date.now() - Date.parse(last)) > 6 * 864e5) bad.push('newest SPY row is ' + (last || 'missing') + ' (older than 6 days)');
+          }
+          if (bad.length) { console.error('HEALTH CHECK FAILED:\n- ' + bad.join('\n- ')); process.exit(1); }
+          console.log('Health check passed: flow gap-fill is current.');
+          "

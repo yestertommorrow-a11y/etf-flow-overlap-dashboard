@@ -90,6 +90,7 @@ Added by an automated keep-or-revert loop (each change shipped with browser test
 - **Holdings Change:** yearly turnover estimate, price-drift notice when nobody traded, "latest file is N days old", cross-links to Flows and Volatility.
 - **Flows:** funds failing for the same reason share one message; clearer text for SEC-filed funds and trusts (GLD, IAU).
 - **Volatility:** weekly fallback, estimator cross-links, and the data check no longer flags the 9/11 market closure as a gap.
+- **Flows keeps working through upstream gaps:** a free GitHub Actions job runs every day at 20:00 Singapore time (12:00 UTC), with no PC needed. It refreshes the price CSVs, builds `issuer-flows.json` (SPDR share counts, which fill the days TickerInside has not published) and then runs a health check; if the file is missing or old the run fails and GitHub emails you. If a fund has no flow in its newest closes, the Net flow ranking shows its latest closes that do, labelled "latest data to <date>", instead of a blank row. iShares flows need a private daily saver (`ishares-collector/`, BlackRock data must not be in a public repo); Global X has no free source here yet.
 - **Fund Browser:** "Fresh holdings only" filter, stale-holdings and cost-coverage counts, Vol and Top 10 buttons (Top 10 is greyed out for funds listing no holdings), Enter runs the current tab.
 
 ---
