@@ -2975,3 +2975,70 @@ T('fundsCsv with a held stock adds NVDA_weight_pct as the last column (blank whe
   eq(t[0], 'ticker,name,category,expense_ratio_pct,net_assets_usd,holdings,NVDA_weight_pct'); eq(t[1], 'SEMI,Semis,,,,,21.79'); eq(t[2], 'NOW,None,,,,,');
   eq(E.fundsCsv([{ ticker: 'A' }]).split('\n')[0], 'ticker,name,category,expense_ratio_pct,net_assets_usd,holdings');
 });
+
+// ---- dec6 exp 194: a link with Holds stock and no issuer lists every issuer's holders (found live: fbHolds=NVDA kept the "Invesco" default) ----
+T('Opening #tab-funds?fbHolds=NVDA clears the default issuer and queries all issuers; a link naming an issuer keeps it (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2), urls = [];
+    w2.fetch = async (url, o) => { const u = String(url); if (/\/screen\?/.test(u)) { urls.push(u); return new Response(JSON.stringify({ total: 1, funds: [{ ticker: 'SEMI', name: 'Semis', weight_pct: 20 }] }), { status: 200 }); } return real(url, o); };
+    const d2 = f.contentDocument; eq(d2.getElementById('fbIssuer').value, 'Invesco');
+    w2.location.hash = '#tab-funds?fbHolds=NVDA';
+    await until(() => urls.length && d2.querySelector('#fbOut h2'), 20000);
+    eq(d2.getElementById('fbIssuer').value, ''); ok(/screen\?holds=NVDA/.test(urls[0]) && !/issuer=/.test(urls[0]), urls[0]);
+    await until(() => !d2.getElementById('fbRun').disabled, 5000); urls.length = 0;
+    w2.location.hash = '#tab-funds?fbIssuer=iShares&fbHolds=AAPL';
+    await until(() => urls.length, 20000); eq(d2.getElementById('fbIssuer').value, 'iShares'); ok(/issuer=iShares&holds=AAPL/.test(urls[0]), urls[0]);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 195: Holdings Change trace links to every fund holding that stock (Fund Browser Holds stock) ----
+T('Holdings Change trace card button opens Fund Browser listing every holder of the traced stock (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-change'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF); stubHist(f.contentWindow, { AAA: HIST_AAA });
+    const w2 = f.contentWindow, d2 = f.contentDocument; d2.getElementById('chgTickers').value = 'AAA'; d2.getElementById('chgRun').click();
+    const inp = await until(() => d2.getElementById('chgFind'), 20000); inp.value = 'k1'; inp.dispatchEvent(new w2.Event('input'));
+    const b = d2.querySelector('#chgTrail .chgWhoHolds'); eq(b.textContent, 'Funds holding K1 →');
+    let ran = 0; d2.getElementById('fbRun').onclick = () => { ran++; }; b.click();
+    eq(d2.getElementById('fbHolds').value, 'K1'); eq(d2.getElementById('fbIssuer').value, ''); eq(ran, 1); ok(!d2.getElementById('tab-funds').hidden);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 196: Overlap "Find a holding" offers every fund holding the found stock ----
+T('Overlap Find a holding: one match shows a Funds holding button that opens Fund Browser; no match shows none (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 50], ['X2', 50]] }, BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const w2 = f.contentWindow, d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    const inp = await until(() => d2.getElementById('ovFind'), 20000);
+    inp.value = 'Q'; inp.dispatchEvent(new w2.Event('input')); ok(!d2.querySelector('#ovFindWho .ovWhoHolds'));
+    inp.value = 'x5'; inp.dispatchEvent(new w2.Event('input')); const b = d2.querySelector('#ovFindWho .ovWhoHolds'); eq(b.textContent, 'Funds holding X5 →');
+    let ran = 0; d2.getElementById('fbRun').onclick = () => { ran++; }; b.click();
+    eq(d2.getElementById('fbHolds').value, 'X5'); eq(d2.getElementById('fbIssuer').value, ''); eq(ran, 1);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 197: Holds stock summary: median weight, how many hold 5%+, the largest holder ----
+T('heldSummary: median of the known weights, count at 5% or more, largest holder; none known gives nothing', (w, d, E) => {
+  const t = E.heldSummary([{ ticker: 'A', weight_pct: 1 }, { ticker: 'B', weight_pct: 21.79 }, { ticker: 'C', weight_pct: 5 }, { ticker: 'D' }, { ticker: 'E', weight_pct: 3 }], 'NVDA');
+  ok(/^<p class="msg fbHeldSum">NVDA in these funds: median weight <b>4\.00%<\/b> · 2 hold 5% or more · largest <b>B 21\.79%<\/b><\/p>$/.test(t), t);
+  eq(E.heldSummary([{ ticker: 'D' }], 'NVDA'), ''); ok(/median weight <b>2\.00%/.test(E.heldSummary([{ ticker: 'A', weight_pct: 2 }], 'X')));
+});
+
+// ---- dec6 exp 198: Fund Browser "Min weight %" keeps only funds where the held stock is at least that big ----
+T('Fund Browser Min weight % filters a Holds stock list live and the summary follows (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-funds'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?/.test(String(url)) ? new Response(JSON.stringify({ total: 3, funds: [{ ticker: 'LOW', name: 'Low', weight_pct: 1 }, { ticker: 'MID', name: 'Mid', weight_pct: 7 }, { ticker: 'TOP', name: 'Top', weight_pct: 21 }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument, o = d2.getElementById('fbOut'); d2.getElementById('fbIssuer').value = ''; d2.getElementById('fbHolds').value = 'NVDA'; d2.getElementById('fbRun').click();
+    await until(() => o.querySelectorAll('.fbBtn[data-act="a"]').length === 3, 20000);
+    const m = d2.getElementById('fbMinW'); m.value = '5'; m.dispatchEvent(new w2.Event('input'));
+    eq([...o.querySelectorAll('.fbBtn[data-act="a"]')].map(b => b.dataset.t).sort().join(','), 'MID,TOP');
+    ok(/NVDA in these funds: median weight 14\.00% · 2 hold 5% or more/.test(o.querySelector('.fbHeldSum').textContent), o.querySelector('.fbHeldSum').textContent);
+  } finally { f.remove(); }
+});
