@@ -2173,3 +2173,34 @@ T('Volatility weekly fallback: cards say "Biggest weekly moves" and "Weekly retu
     const t = d2.getElementById('volTails'); eq(t.querySelector('h2').textContent, 'Weekly returns vs a normal curve'); ok(/weekly returns/.test(t.querySelector('.meta').textContent), t.querySelector('.meta').textContent);
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 134: a window longer than the weekly history says so in weeks ----
+T('Volatility weekly fallback: a window longer than the history says how many weeks there are (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-vol'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => { const u = String(url);
+      if (/-ohlc\.csv/.test(u)) return new Response('<!DOCTYPE html>', { status: 404 });
+      if (/\/fund\/AAA\.json/i.test(u)) return new Response(JSON.stringify({ weekly: weekly(1, 0.02), weeks_end: '2027-11-26' }), { status: 200 });
+      return /tickerinside\.com/.test(u) ? new Response('{}', { status: 404 }) : real(url, o); };
+    const d2 = f.contentDocument; d2.getElementById('volFund').value = 'AAA'; d2.getElementById('volBench').value = ''; d2.getElementById('volWindow').value = '200'; d2.getElementById('volRun').click();
+    const m = await until(() => d2.querySelector('#volOut .weeklyShort'), 20000); ok(/AAA has only 156 weeks/.test(m.textContent) && /200-week window/.test(m.textContent), m.textContent);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 135: the weekly note names the ticker that has no daily file ----
+T('Volatility weekly fallback: when only the benchmark lacks a daily file, the note names the benchmark (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-vol'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2), row = '2027-11-01,10,11,9,10,10,100\n', csv = 'Date,Open,High,Low,Close,Adj Close,Volume\n' + Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2027, 0, 4 + i)).toISOString().slice(0, 10) + ',10,11,9,10,10,100').join('\n');
+    w2.fetch = async (url, o) => { const u = String(url);
+      if (/AAA-ohlc\.csv/.test(u)) return new Response(csv, { status: 200 });
+      if (/-ohlc\.csv/.test(u)) return new Response('<!DOCTYPE html>', { status: 404 });
+      if (/\/fund\/(AAA|BBB)\.json/i.test(u)) return new Response(JSON.stringify({ weekly: weekly(u.includes('BBB') ? 2 : 1, 0.02), weeks_end: '2027-11-26' }), { status: 200 });
+      return /tickerinside\.com/.test(u) ? new Response('{}', { status: 404 }) : real(url, o); };
+    const d2 = f.contentDocument; d2.getElementById('volFund').value = 'AAA'; d2.getElementById('volBench').value = 'BBB'; d2.getElementById('volRun').click();
+    const n = await until(() => d2.querySelector('#volOut .weeklyNote'), 20000); ok(/published for BBB,/.test(n.textContent) && !/published for AAA/.test(n.textContent), n.textContent);
+  } finally { f.remove(); }
+});

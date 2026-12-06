@@ -2137,7 +2137,7 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
       if (!r.ok) throw new Error('No daily prices for ' + ticker + ' (' + file + ' → HTTP ' + r.status + (r.status === 404 ? ': ' + (await r.text()).slice(0, 200) : '') + '). Run via start.bat to fetch any ticker from Yahoo; a plain static host only has ' + VOL_PUBLISHED.join(', ') + '. Or pick a local CSV, or clear the Benchmark box if this is the optional one.');
       return { ticker, rows: parseOhlc(await r.text(), file) };
     };
-    let got, wkly = false;
+    let got, wkly = false, wkWhy = '';
     // a stale load's failure must not paint its error over a newer load's result
     try { got = await Promise.all(bench && bench !== fund ? [one(fund), one(bench)] : [one(fund)]); }
     catch (e) {
@@ -2148,14 +2148,14 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
       const wk = await weeklyVolRows(bench && bench !== fund ? [fund, bench] : [fund]);
       if (seq !== volLoadSeq) return;
       if (!wk) throw e;
-      got = wk; wkly = true;
+      got = wk; wkly = true; wkWhy = (String(e.message).match(/^No daily prices for ([^\s(]+)/) || [])[1] || fund;
     }
     if (seq !== volLoadSeq) return;
     $('volFund').value = got[0].ticker;
     // benchmark == fund: keep what the user typed (no self-comparison is drawn) instead of blanking the box
     if (bench) $('volBench').value = got[1] ? got[1].ticker : bench;
     $('volFundCsv').value = ''; $('volBenchCsv').value = ''; $('volSnap').value = '';
-    setVolCsv(got[0].rows, got[0].ticker, got[1] && got[1].rows, got[1] && got[1].ticker, wkly ? 52 : 252);
+    setVolCsv(got[0].rows, got[0].ticker, got[1] && got[1].rows, got[1] && got[1].ticker, wkly ? 52 : 252); volState.weeklyWhy = wkWhy;
     renderVol();
   }
 
@@ -2685,7 +2685,7 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
     if (!wins.length) wins = [w];
     const tp = S.tp || 252, fmt = v => volFmt(name, v);
     const main = volSeriesFor(S.fund, name, w, tp), st = volStats(main.vals);
-    if (!st) { out.innerHTML = '<p class="msg">No estimator values — the file has fewer sessions than the window. Use a shorter window or a longer price history.</p>'; return; }
+    if (!st) { out.innerHTML = S.fund.rows.weekly ? `<p class="msg weeklyShort">No estimator values — ${esc(S.fund.ticker)} has only ${S.fund.rows.length - 1} weeks of weekly returns, fewer than the ${w}-week window. Use a shorter window.</p>` : '<p class="msg">No estimator values — the file has fewer sessions than the window. Use a shorter window or a longer price history.</p>'; return; }
     const dates = main.dates, t = S.fund.ticker;
     const from = main.from === 'python'
       ? 'precomputed by <b>volatility-trading</b> in the snapshot' + (S.generated ? ' · built ' + esc(S.generated.slice(0, 16).replace('T', ' ')) + ' UTC' : '')
@@ -2694,7 +2694,7 @@ const fbState = { items: [], issuer: '', as_of: '', tried: false };
     // stable ids (from the title, minus the ticker and estimator names) so a folded card stays folded across funds
     const cardId = title => 'vol-' + String(title).replace(/<[^>]*>|&[a-z]+;/g, ' ').replace(new RegExp('\\b(' + [t, S.bench ? S.bench.ticker : ''].concat(VOL_ESTIMATORS.map(e => e[1])).filter(Boolean).map(x => x.replace(/[^A-Za-z0-9-]/g, '')).join('|') + ')\\b', 'gi'), ' ').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const card = (title, meta, body) => `<div class="card" id="${cardId(title)}"><header><h2>${title}</h2><span class="meta">${meta}</span></header><div class="body">${body}</div></div>`;
-    const weeklyNote = S.fund.rows.weekly ? '<p class="weeklyNote msg" style="color:var(--mv)">⚠ <b>Weekly data.</b> No daily price file is published for ' + esc(S.fund.ticker) + ', so this view uses its <b>weekly returns</b> from TickerInside: one point per week, annualised with 52 periods a year, and “sessions”, “daily” and “day” below mean weeks (the window box is in weeks). Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need daily prices: use SOXL, SOXX, JPM or SPY here, or run the dashboard locally with start.bat.</p>' : '';
+    const weeklyNote = S.fund.rows.weekly ? '<p class="weeklyNote msg" style="color:var(--mv)">⚠ <b>Weekly data.</b> No daily price file is published for ' + esc(volState.weeklyWhy || S.fund.ticker) + ', so this view uses its <b>weekly returns</b> from TickerInside: one point per week, annualised with 52 periods a year, and “sessions”, “daily” and “day” below mean weeks (the window box is in weeks). Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need daily prices: use SOXL, SOXX, JPM or SPY here, or run the dashboard locally with start.bat.</p>' : '';
     { const lb = document.querySelector('label[for="volWindow"]'); if (lb) lb.textContent = S.fund.rows.weekly ? 'Window (weeks)' : 'Window (sessions)'; }
     const partial = weeklyNote || ((S.fund.rows.partial || (S.bench && S.bench.rows.partial)) ? '<p class="msg" style="color:var(--mv)">⚠ ' + (S.fund.rows.partial ? 'This file has' : 'The benchmark file has') + ' no Open/High/Low on some rows, so only close-based estimators are offered. Range-based estimators (Garman-Klass, Parkinson, Rogers-Satchell, Yang-Zhang) need all four prices.</p>' : '');
     const badRows = S.fund.rows.inconsistent || 0;
