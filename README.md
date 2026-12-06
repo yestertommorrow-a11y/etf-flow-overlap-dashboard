@@ -42,7 +42,7 @@ git push -u origin main
 ## The tabs
 
 ### 🔎 Fund Browser — "which funds even exist?"
-Server-side screening over the whole covered universe (`/screen?issuer=…`): every fund of any issuer with name, category, cost, assets, holdings count. Default view: all **238 Invesco ETFs**. Every row is one click away from the comparison tabs. The four input tabs also carry grouped **Pre-list** dropdowns (SPDR / Vanguard / Invesco equal-weight / iShares sector families + industry sets) that fill ticker fields in one pick.
+Server-side screening over the whole covered universe (`/screen?issuer=…`): every fund of any issuer with name, category, cost, assets, holdings count. **Holds stock** lists every fund that holds a stock (`/screen?holds=NVDA`, any issuer), with its weight in each, a weight sort, a minimum-weight filter and a summary line. Default view: all **238 Invesco ETFs**. Every row is one click away from the comparison tabs. The four input tabs also carry grouped **Pre-list** dropdowns (SPDR / Vanguard / Invesco equal-weight / iShares sector families + industry sets) that fill ticker fields in one pick.
 
 ### 📊 Fund Flows — "where is money going, daily?"
 Daily net creations/redemptions (in USD) over the last 1–20 closes, derived from share counts in issuers' daily files: gross inflows vs outflows, streaks, cumulative flow, biggest single days, and a market-wide rank across every measured ETF.
@@ -79,6 +79,21 @@ Prices are yours: type a ticker (and optional benchmark) and press **Load latest
 
 ---
 
+## What's new (6 Dec 2026)
+
+Added by an automated keep-or-revert loop (each change shipped with browser tests; the suite went from 146 to 358 passing, 0 failing). Also summarised in the page's own "What's new" box.
+
+- **Fund Browser "Holds stock":** every fund holding a stock, with its weight (NVDA: 776 funds); sort by that weight, minimum-weight filter, median / largest-holder summary, CSV weight column, shareable links. Holdings Change traces, Overlap's *Find a holding* and a stock typed into Overlap or Sectors all open it.
+- **Overlap:** plain fee-gap line for near-clones (SPY vs IVV: 0.06% a year more for the same holdings); equal fees worded plainly; funds that list no holdings (inverse funds such as SOXS) are named, with their returns offered instead; a note when no shared holding has a stock sector (bond funds).
+- **Sectors:** sector lookup runs until 95% of the weight is classified (was the top 60); a fund compared with itself reads 100%; one-click switch to "% of stock holdings" when a fund is mostly not stocks; "US Listed" holdings are labelled *no sector in file* instead of *ADR / foreign*.
+- **Correlation:** funds TickerInside has too few weekly returns for (leveraged ETFs, stocks) are built from the daily price file, including lists made only of such funds; a ticker typed twice is explained. On a plain web host only SOXL, SOXX, JPM and SPY have daily files; use `start.bat` for any ticker.
+- **Holdings Change:** yearly turnover estimate, price-drift notice when nobody traded, "latest file is N days old", cross-links to Flows and Volatility.
+- **Flows:** funds failing for the same reason share one message; clearer text for SEC-filed funds and trusts (GLD, IAU).
+- **Volatility:** weekly fallback, estimator cross-links, and the data check no longer flags the 9/11 market closure as a gap.
+- **Fund Browser:** "Fresh holdings only" filter, stale-holdings and cost-coverage counts, Vol and Top 10 buttons (Top 10 is greyed out for funds listing no holdings), Enter runs the current tab.
+
+---
+
 ## Data layer
 
 Everything except the Volatility tab's prices comes from one no-key, CORS-open, CC-BY-4.0-licensed API. Endpoints used:
@@ -87,7 +102,7 @@ Everything except the Volatility tab's prices comes from one no-key, CORS-open, 
 |---|---|
 | `GET /api/v1/fund/{ticker}.json` | holdings, weights, cost, risk, weekly returns (156w) |
 | `GET /api/v1/batch?funds=A,B,…` | up to 10 fund files in **one** GET (multi-ticker tabs) |
-| `GET /api/v1/screen?issuer=…` | Fund Browser: any issuer's covered funds (+ CSV twins) |
+| `GET /api/v1/screen?issuer=…&holds=…` | Fund Browser: any issuer's covered funds, or every fund holding a stock, with its weight (+ CSV twins) |
 | `GET /api/v1/sec/{ticker}.json` | sector/industry of each holding; "who holds X" |
 | `GET /api/v1/etf-flows/series.json` | 20-close daily flow series, every measured ETF |
 | `GET /api/v1/history/{ticker}.json` | issuer-file holdings history (daily-file funds) |
