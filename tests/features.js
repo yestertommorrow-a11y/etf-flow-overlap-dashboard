@@ -2518,3 +2518,73 @@ T('Correlation tab explains the daily-price fill-in before any run', (w, d) => {
   const p = d.querySelector('#tab-corr .corrHelp'); ok(p);
   ok(/filled in from its daily price file/.test(p.textContent) && /SOXL, SOXX, JPM and SPY on the web page/.test(p.textContent) && /start\.bat/.test(p.textContent));
 });
+
+// ---- dec6 exp 158: Fund Browser shows the holdings date of funds whose holdings are over a month old ----
+T('staleHoldings: days behind the list date when over 31, else 0; bad dates give 0', (w, d, E) => {
+  eq(E.staleHoldings('2026-07-31', '2026-12-04'), 126); eq(E.staleHoldings('2026-11-20', '2026-12-04'), 0); eq(E.staleHoldings('', '2026-12-04'), 0);
+});
+T('Fund Browser marks a fund with months-old holdings and leaves a fresh one alone (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow, real = w2.fetch.bind(w2);
+    w2.fetch = async (url, o) => /\/screen\?issuer=/.test(String(url)) ? new Response(JSON.stringify({ as_of: '2026-12-04', total: 2, funds: [{ ticker: 'OLD', name: 'Old', positions: 30, report_date: '2026-07-31', net_assets: 2e9 }, { ticker: 'NEW', name: 'New', positions: 50, report_date: '2026-12-03', net_assets: 1e9 }] }), { status: 200 }) : real(url, o);
+    const d2 = f.contentDocument; d2.getElementById('fbIssuer').value = 'TestIssuer'; d2.getElementById('fbRun').click();
+    const s = await until(() => d2.querySelector('#fbOut .fbStale'), 20000);
+    eq(s.textContent, 'as of 2026-07-31'); ok(/126 days before/.test(s.title)); eq(d2.querySelectorAll('#fbOut .fbStale').length, 1);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 159: Holdings Change hides "Flows →" for quarterly SEC-filed funds (found live: VOO offered Flows, has none) ----
+T('Holdings Change shows Flows for a daily-file fund and hides it for a quarterly SEC one (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-change'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF); stubHist(f.contentWindow, { AAA: HIST_AAA, QQ: { ...HIST_AAA, quarterly: true } });
+    const d2 = f.contentDocument; d2.getElementById('chgTickers').value = 'AAA, QQ'; d2.getElementById('chgRun').click();
+    await until(() => d2.querySelector('#chgCard_QQ .chgTurn, #chgCard_QQ .card'), 20000); await until(() => d2.querySelector('#chgCard_AAA .chgToFlow'), 20000);
+    ok(!d2.querySelector('#chgCard_QQ .chgToFlow')); ok(/quarterly SEC reports/.test(d2.getElementById('chgCard_QQ').textContent));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 160: Overlap by sector lists the catch-all "smaller shared holdings" row last (found live: SPY vs VOO put it on top) ----
+T('Overlap by sector puts "Smaller shared holdings (not classified)" last even when it is the largest (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const H = [...Array.from({ length: 40 }, (_, i) => ['B' + i, 1]), ...Array.from({ length: 60 }, (_, i) => ['S' + i, 0.99])];
+    stubBatch(f.contentWindow, { AAA: { holdings: H }, BBB: { holdings: H } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    await until(() => d2.querySelectorAll('#ovOut .sector-row .sector-name').length >= 2, 30000);
+    const names = [...d2.querySelectorAll('#ovOut .sector-row .sector-name')].map(e => e.textContent);
+    eq(names[names.length - 1], 'Smaller shared holdings (not classified)'); ok(names.length >= 2 && names[0] !== names[names.length - 1]);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 161: Sectors "Largest group" names a real sector, not a catch-all (found live: AGG showed "Smaller holdings (not classified)") ----
+T('Sectors Largest group skips Unclassified when a real sector exists (stubbed sector lookup)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow;
+    stubBatch(w2, { AAA: { holdings: [['X1', 30], ['X2', 40], ['X3', 30]] }, BBB: { holdings: [['X1', 50], ['X5', 50]] } });
+    const inner = w2.fetch; w2.fetch = async (url, o) => /\/sec\/x1\.json/.test(String(url)) ? new Response(JSON.stringify({ sector: 'Information Technology' }), { status: 200 }) : inner(url, o);
+    const d2 = f.contentDocument; d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    await until(() => /Largest group, AAA/.test(d2.getElementById('secOut').textContent), 30000);
+    const t = d2.getElementById('secOut').textContent; ok(/30\.0%Largest group, AAAInformation Technology/.test(t), t.slice(0, 400));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 162: Sectors table lists real groups before catch-alls (Unclassified, not classified, not stocks) ----
+T('Sectors table puts Unclassified after a smaller real sector (stubbed sector lookup)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-sectors'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const w2 = f.contentWindow;
+    stubBatch(w2, { AAA: { holdings: [['X1', 30], ['X2', 40], ['X3', 30]] }, BBB: { holdings: [['X1', 20], ['X5', 80]] } });
+    const inner = w2.fetch; w2.fetch = async (url, o) => /\/sec\/x1\.json/.test(String(url)) ? new Response(JSON.stringify({ sector: 'Information Technology' }), { status: 200 }) : inner(url, o);
+    const d2 = f.contentDocument; d2.getElementById('secA').value = 'AAA'; d2.getElementById('secB').value = 'BBB'; d2.getElementById('secRun').click();
+    await until(() => /Largest group, AAA/.test(d2.getElementById('secOut').textContent), 30000);
+    const names = [...d2.querySelectorAll('#secOut .sector-name')].map(e => e.textContent.trim());
+    ok(names.indexOf('Information Technology') >= 0 && names.indexOf('Information Technology') < names.indexOf('Unclassified'), names.join(' | '));
+  } finally { f.remove(); }
+});
