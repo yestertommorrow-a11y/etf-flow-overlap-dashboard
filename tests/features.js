@@ -2244,3 +2244,74 @@ T('Fund Browser: the slower automatic first load does not overwrite the search t
     ok(!/SSS/.test(d2.getElementById('fbOut').textContent));
   } finally { f.remove(); }
 });
+
+// ---- dec6 exp 138: Overlap notes a fund whose listed holdings cover only part of it (found live: AGG vs SPY read 75% active share, nothing shared) ----
+T('listedCoverageNote: under 90% of the fund listed gives a note with the share; 90%+ or no weights gives none', (w, d, E) => {
+  ok(/AGG<\/b>'s 200 listed holdings add up to only 50\.4% of the fund/.test(E.listedCoverageNote('AGG', 200, 50.4)));
+  eq(E.listedCoverageNote('SPY', 503, 99.8), null); eq(E.listedCoverageNote('X', 10, 90), null); eq(E.listedCoverageNote('X', 0, 0), null);
+});
+T('Overlap shows the partial-listing note for a half-listed fund only (stubbed)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { HALF: { holdings: [['X1', 30], ['X2', 20]] }, FULL: { holdings: [['X1', 50], ['X5', 50]] } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'HALF'; d2.getElementById('ovB').value = 'FULL'; d2.getElementById('ovRun').click();
+    await until(() => d2.getElementById('ovDiff'), 20000);
+    const t = d2.getElementById('ovOut').textContent;
+    ok(/HALF's 2 listed holdings add up to only 50\.0% of the fund/.test(t)); ok(!/FULL's 2 listed holdings/.test(t));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 139: Correlation says how many tickers were typed when there are too many ----
+T('Correlation with 11 tickers says 11 were entered and which to drop; duplicates are not counted', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-corr'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const d2 = f.contentDocument; d2.getElementById('corrTickers').value = 'a b c d e f g h i j k a'; d2.getElementById('corrRun').click();
+    const n = await until(() => d2.querySelector('#corrOut .corrCount'), 5000);
+    eq(n.textContent, '11'); ok(/remove 1 \(for example K\)/.test(d2.getElementById('corrOut').textContent));
+    d2.getElementById('corrTickers').value = 'spy'; d2.getElementById('corrRun').click();
+    await until(() => !d2.querySelector('#corrOut .corrCount'), 5000); ok(/^Enter 2–10 tickers\.$/.test(d2.getElementById('corrOut').textContent.trim()));
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 140: Flows names the tickers past 12 instead of dropping them silently ----
+T('Flows with 13 tickers says which one was left out; 12 or fewer shows no such note', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    const days = Array.from({ length: 20 }, (_, i) => new Date(Date.UTC(2027, 11, 1 + i)).toISOString().slice(0, 10)), ser = {};
+    'ABCDEFGHIJKLM'.split('').forEach((c, i) => { ser['T' + c] = days.map(dd => [dd, 1e6 * (i + 1), 0, 0.1]); });
+    flowFetch(f.contentWindow, ser);
+    const d2 = f.contentDocument; d2.getElementById('flowTickers').value = Object.keys(ser).join(', '); d2.getElementById('flowRun').click();
+    const n = await until(() => d2.querySelector('#flowOut .flowCut'), 20000);
+    ok(/up to 12 funds: left out TM\./.test(n.textContent), n.textContent);
+    d2.getElementById('flowTickers').value = 'TA, TB'; d2.getElementById('flowRun').click();
+    await until(() => !d2.querySelector('#flowOut .flowCut') && d2.querySelector('#flowOut .card'), 20000); ok(true);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 141: Holdings Change names the tickers past 10 instead of dropping them silently ----
+T('Holdings Change with 11 tickers says which one was left out; one ticker shows no such note', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-change'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF); stubHist(f.contentWindow, { AAA: HIST_AAA });
+    const d2 = f.contentDocument; d2.getElementById('chgTickers').value = 'AAA, B1, B2, B3, B4, B5, B6, B7, B8, B9, ZLAST'; d2.getElementById('chgRun').click();
+    const n = await until(() => d2.querySelector('#chgOut .chgCut'), 20000); ok(/up to 10 funds: left out ZLAST\./.test(n.textContent), n.textContent);
+    await until(() => d2.querySelector('#chgCard_AAA .chgTurn'), 20000);
+    d2.getElementById('chgTickers').value = 'AAA'; d2.getElementById('chgRun').click();
+    await until(() => !d2.querySelector('#chgOut .chgCut') && d2.querySelector('#chgCard_AAA .chgTurn'), 20000); ok(true);
+  } finally { f.remove(); }
+});
+
+// ---- dec6 exp 142: Overlap explains why the cost of the difference is above the dearer fund's own fee ----
+T('Overlap cost of the difference explains a figure above the fund fee (stubbed holdings)', async () => {
+  const f = document.createElement('iframe'); f.src = '../index.html#tab-overlap'; document.body.appendChild(f);
+  try {
+    await until(() => f.contentWindow.ETF);
+    stubBatch(f.contentWindow, { AAA: { holdings: [['X1', 25], ['X2', 25], ['X3', 25], ['X4', 25]], expense_ratio: 0.1 }, BBB: { holdings: [['X1', 50], ['X5', 50]], expense_ratio: 0.5 } });
+    const d2 = f.contentDocument; d2.getElementById('ovA').value = 'AAA'; d2.getElementById('ovB').value = 'BBB'; d2.getElementById('ovRun').click();
+    const w = await until(() => d2.querySelector('#ovOut .ovFee .aerWhy'), 20000);
+    ok(/more than BBB's own 0\.50% because the shared 25% is already available for 0\.10% in AAA/.test(w.textContent), w.textContent);
+  } finally { f.remove(); }
+});
